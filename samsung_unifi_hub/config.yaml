@@ -1,0 +1,46 @@
+name: "Samsung Local UniFi Hub"
+description: "Lokalny mostek Samsung TV (LAN/WebSocket/WoL/Art Mode) oraz HVAC EHS/ERV/AC (RS485 NASA TCP / Modbus TCP) do MQTT z Home Assistant & F&Home Discovery i integracją UniFi — bez chmury SmartThings."
+version: "1.0.0"
+slug: "samsung_unifi_hub"
+init: false
+arch:
+  - aarch64
+  - amd64
+  - armv7
+  - armhf
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8098
+panel_icon: "mdi:television-classic"
+panel_title: "Samsung Local Hub"
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: "Panel WWW - Samsung Local UniFi Hub"
+options:
+  mqtt_host: "192.168.1.21"
+  mqtt_port: 1883
+  mqtt_user: ""
+  mqtt_password: ""
+  mqtt_prefix: "samsung_hub"
+  unifi_host: "192.168.1.2"
+  unifi_port: 443
+  unifi_api_key: ""
+  unifi_user: ""
+  unifi_password: ""
+  unifi_site: "default"
+  unifi_verify_ssl: false
+schema:
+  mqtt_host: str
+  mqtt_port: port
+  mqtt_user: str?
+  mqtt_password: password?
+  mqtt_prefix: str?
+  unifi_host: str?
+  unifi_port: port?
+  unifi_api_key: password?
+  unifi_user: str?
+  unifi_password: password?
+  unifi_site: str?
+  unifi_verify_ssl: bool?

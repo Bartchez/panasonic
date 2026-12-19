@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="pl" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Samsung Local UniFi Hub</title>
+  <link rel="stylesheet" href="static/bootstrap.min.css">
+  <link rel="stylesheet" href="static/bootstrap-icons.css">
+  <style>
+    body { background: #0f172a; color: #e2e8f0; }
+    .card { background: #1e293b; border: 1px solid #334155; }
+    .nav-tabs .nav-link { color: #94a3b8; }
+    .nav-tabs .nav-link.active { background: #1e293b; color: #38bdf8; border-color: #334155 #334155 #1e293b; }
+    .badge-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+<div class="container-fluid py-3 px-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+      <h4 class="mb-0"><i class="bi bi-broadcast text-info me-2"></i>Samsung Local UniFi Hub</h4>
+      <small class="text-secondary">Lokalne sterowanie Samsung TV (LAN) + EHS/ERV/AC (RS485 NASA / Modbus TCP) → MQTT bez chmury SmartThings</small>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <span id="mqttBadge" class="badge bg-secondary"><span class="badge-dot bg-warning"></span>MQTT: ...</span>
+      <span id="countsBadge" class="badge bg-dark border border-secondary">TV: 0 | HVAC: 0 | MQTT: 0</span>
+      <button class="btn btn-sm btn-outline-info" onclick="refreshAll()"><i class="bi bi-arrow-clockwise"></i> Odśwież</button>
+    </div>
+  </div>
+
+  <div id="alertBox"></div>
+
+  <ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabDevices"><i class="bi bi-tv me-1"></i>Urządzenia (TV &amp; HVAC)</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabGateways"><i class="bi bi-hdd-network me-1"></i>Bramki RS485 / Modbus</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabMappings"><i class="bi bi-diagram-3 me-1"></i>Mapowania MQTT</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabUnifi"><i class="bi bi-router me-1"></i>UniFi &amp; Fixed IP</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSettings"><i class="bi bi-gear me-1"></i>Ustawienia</button></li>
+  </ul>
+
+  <div class="tab-content">
+    <!-- TAB 1: URZĄDZENIA -->
+    <div class="tab-pane fade show active" id="tabDevices">
+      <div class="row g-3 mb-3">
+        <div class="col-md-7">
+          <div class="card p-3 h-100">
+            <h6 class="mb-2"><i class="bi bi-search text-info me-1"></i>Wykryj telewizory Samsung w sieci LAN</h6>
+            <div class="input-group input-group-sm mb-2">
+              <input id="scanSubnet" class="form-control" placeholder="Opcjonalnie podsieć np. 192.168.1 (puste = skanuj klientów UniFi/ARP)">
+              <button class="btn btn-info" onclick="scanLan()"><i class="bi bi-radar me-1"></i>Skanuj LAN</button>
+            </div>
+            <small class="text-secondary">Automatycznie odpytuje port <code>8001/api/v2/</code> i rozpoznaje The Frame, QLED oraz adres MAC do Wake-on-LAN.</small>
+          </div>
+        </div>
+        <div class="col-md-5">
+          <div class="card p-3 h-100">
+            <h6 class="mb-2"><i class="bi bi-plus-circle text-success me-1"></i>Dodaj TV Samsung ręcznie</h6>
+            <div class="row g-2">
+              <div class="col-5"><input id="tvIp" class="form-control form-control-sm" placeholder="IP np. 192.168.1.50"></div>
+              <div class="col-5"><input id="tvName" class="form-control form-control-sm" placeholder="Nazwa (opcjonalnie)"></div>
+              <div class="col-2"><button class="btn btn-sm btn-success w-100" onclick="addTv()">Dodaj</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card p-3">
+        <div class="table-responsive">
+          <table class="table table-dark table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Urządzenie</th>
+                <th>Typ / Model</th>
+                <th>Adres</th>
+                <th>Stan lokalny</th>
+                <th class="text-end">Akcje</th>
+              </tr>
+            </thead>
+            <tbody id="devicesTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: BRAMKI RS485 / MODBUS -->
+    <div class="tab-pane fade" id="tabGateways">
+      <div class="alert alert-info py-2 small">
+        <i class="bi bi-info-circle me-1"></i>
+        Pompy ciepła <b>Samsung EHS Split (SAC_EHS_SPLIT)</b>, rekuperatory <b>ERV (SAC_ERV)</b> i klimatyzatory komunikują się lokalnie po magistrali <b>RS485 (zaciski F1/F2, protokół NASA)</b>.
+        Podłącz konwerter <b>RS485 → Ethernet/Wi-Fi</b> (np. Waveshare RS485-to-ETH / Elfin EW11 w trybie TCP Server, 9600 8E1) lub moduł <b>Modbus TCP (MIM-B19N)</b> i dodaj jego IP poniżej — jednostki wykryją się automatycznie.
+      </div>
+      <div class="card p-3 mb-3">
+        <h6 class="mb-2">Dodaj bramkę HVAC (RS485 NASA TCP / Modbus TCP)</h6>
+        <div class="row g-2">
+          <div class="col-md-3"><input id="gwName" class="form-control form-control-sm" placeholder="Nazwa np. Kotłownia EHS F1/F2"></div>
+          <div class="col-md-2">
+            <select id="gwProto" class="form-select form-select-sm">
+              <option value="nasa_tcp">RS485 NASA (TCP)</option>
+              <option value="modbus_tcp">Modbus TCP (MIM-B19N)</option>
+            </select>
+          </div>
+          <div class="col-md-3"><input id="gwHost" class="form-control form-control-sm" placeholder="IP bramki np. 192.168.1.90"></div>
+          <div class="col-md-2"><input id="gwPort" type="number" class="form-control form-control-sm" value="502" placeholder="Port"></div>
+          <div class="col-md-2"><button class="btn btn-sm btn-success w-100" onclick="addGateway()"><i class="bi bi-plus-lg me-1"></i>Dodaj bramkę</button></div>
+        </div>
+      </div>
+
+      <div class="card p-3 mb-3">
+        <h6>Aktywne bramki</h6>
+        <div class="table-responsive">
+          <table class="table table-dark table-sm align-middle mb-0">
+            <thead><tr><th>Nazwa</th><th>Protokół</th><th>Host:Port</th><th>Status</th><th>Ramki RX/TX</th><th class="text-end">Usuń</th></tr></thead>
+            <tbody id="gatewaysTable"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card p-3">
+        <h6 class="mb-2">Dodaj jednostkę HVAC ręcznie (jeśli jeszcze nie wysłała ramki)</h6>
+        <div class="row g-2">
+          <div class="col-md-3"><select id="hvacGw" class="form-select form-select-sm"></select></div>
+          <div class="col-md-3"><input id="hvacName" class="form-control form-control-sm" placeholder="Nazwa np. Duży dom lewa"></div>
+          <div class="col-md-2">
+            <select id="hvacKind" class="form-select form-select-sm">
+              <option value="ehs_ac">Pompa EHS / Klima</option>
+              <option value="erv">Rekuperator ERV</option>
+            </select>
+          </div>
+          <div class="col-md-2"><input id="hvacAddr" class="form-control form-control-sm" value="20.00.00" placeholder="NASA np. 20.00.00"></div>
+          <div class="col-md-2"><button class="btn btn-sm btn-outline-info w-100" onclick="addHvac()">Dodaj HVAC</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: MAPOWANIA MQTT -->
+    <div class="tab-pane fade" id="tabMappings">
+      <div class="card p-3 mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h6 class="mb-0">Dodaj mapowanie MQTT Discovery (HA / F&amp;Home)</h6>
+          <button class="btn btn-sm btn-outline-warning" onclick="republishAll()"><i class="bi bi-send-check me-1"></i>Republikuj wszystkie Discovery</button>
+        </div>
+        <div class="row g-2">
+          <div class="col-md-3"><select id="mapDev" class="form-select form-select-sm"></select></div>
+          <div class="col-md-2">
+            <select id="mapProp" class="form-select form-select-sm">
+              <option value="power">power (zasilanie)</option>
+              <option value="art_mode">art_mode (The Frame)</option>
+              <option value="climate">climate (ogrzewanie/klima)</option>
+              <option value="dhw_climate">dhw_climate (CWU EHS)</option>
+              <option value="fan_speed">fan_speed (ERV/wentylator)</option>
+              <option value="current_temp">current_temp (°C)</option>
+              <option value="target_temp">target_temp (°C)</option>
+              <option value="water_out_temp">water_out_temp (zasilanie CO)</option>
+              <option value="water_in_temp">water_in_temp (powrót CO)</option>
+              <option value="outdoor_temp">outdoor_temp (zewnętrzna)</option>
+            </select>
+          </div>
+          <div class="col-md-2">
+            <select id="mapComp" class="form-select form-select-sm">
+              <option value="switch">switch (F&amp;Home r1s1_wp)</option>
+              <option value="climate">climate (F&amp;Home thermo_w_lcd)</option>
+              <option value="fan">fan (wentylator ERV)</option>
+              <option value="sensor">sensor</option>
+              <option value="binary_sensor">binary_sensor</option>
+              <option value="light">light</option>
+            </select>
+          </div>
+          <div class="col-md-3"><input id="mapName" class="form-control form-control-sm" placeholder="Nazwa encji w HA / F&Home"></div>
+          <div class="col-md-2"><button class="btn btn-sm btn-success w-100" onclick="addMapping()">Dodaj</button></div>
+        </div>
+      </div>
+
+      <div class="card p-3">
+        <div class="table-responsive">
+          <table class="table table-dark table-hover table-sm align-middle mb-0">
+            <thead><tr><th>Urządzenie</th><th>Właściwość</th><th>Komponent</th><th>Nazwa encji</th><th class="text-end">Akcje</th></tr></thead>
+            <tbody id="mappingsTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: UNIFI -->
+    <div class="tab-pane fade" id="tabUnifi">
+      <div class="card p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h6 class="mb-0">Klienci sieci UniFi / ARP (urządzenia Samsung na górze)</h6>
+          <div class="d-flex gap-2">
+            <input id="unifiFilter" class="form-control form-control-sm" style="width:220px" placeholder="Filtruj nazwę / IP / MAC..." oninput="renderUnifi()">
+            <button class="btn btn-sm btn-info" onclick="loadUnifi()"><i class="bi bi-arrow-repeat me-1"></i>Pobierz z UniFi</button>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-dark table-sm table-hover align-middle mb-0">
+            <thead><tr><th>Nazwa</th><th>IP</th><th>MAC</th><th>Status</th><th>Fixed IP</th><th class="text-end">Akcje</th></tr></thead>
+            <tbody id="unifiTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 5: USTAWIENIA -->
+    <div class="tab-pane fade" id="tabSettings">
+      <div class="card p-3">
+        <h6>Konfiguracja MQTT i UniFi OS</h6>
+        <div class="row g-3">
+          <div class="col-md-4"><label class="form-label small">MQTT Host</label><input id="setMqttHost" class="form-control form-control-sm"></div>
+          <div class="col-md-2"><label class="form-label small">MQTT Port</label><input id="setMqttPort" type="number" class="form-control form-control-sm"></div>
+          <div class="col-md-3"><label class="form-label small">MQTT User</label><input id="setMqttUser" class="form-control form-control-sm"></div>
+          <div class="col-md-3"><label class="form-label small">MQTT Hasło</label><input id="setMqttPass" type="password" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small">MQTT Prefix tematów</label><input id="setMqttPrefix" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small">UniFi Host</label><input id="setUnifiHost" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small">UniFi API Key</label><input id="setUnifiKey" type="password" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small">UniFi User (opcjonalnie)</label><input id="setUnifiUser" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small">UniFi Hasło</label><input id="setUnifiPass" type="password" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small">UniFi Site</label><input id="setUnifiSite" class="form-control form-control-sm"></div>
+        </div>
+        <div class="mt-3">
+          <button class="btn btn-primary btn-sm" onclick="saveSettings()"><i class="bi bi-save me-1"></i>Zapisz i połącz ponownie</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="static/bootstrap.bundle.min.js"></script>
+<script>
+let allDevices = [];
+let allGateways = [];
+let allMappings = [];
+let unifiClients = [];
+
+function showAlert(msg, type='info') {
+  document.getElementById('alertBox').innerHTML =
+    `<div class="alert alert-${type} alert-dismissible fade show py-2 small" role="alert">${msg}<button type="button" class="btn-close btn-sm" data-bs-dismiss="alert"></button></div>`;
+}
+
+async function api(path, opts={}) {
+  const res = await fetch(path, { headers: {'Content-Type': 'application/json'}, ...opts });
+  return await res.json();
+}
+
+async function refreshAll() {
+  const [st, devs, gws, maps] = await Promise.all([
+    api('api/status'),
+    api('api/devices'),
+    api('api/gateways'),
+    api('api/mappings'),
+  ]);
+  allDevices = devs.devices || [];
+  allGateways = gws.gateways || [];
+  allMappings = maps.mappings || [];
+
+  const mb = document.getElementById('mqttBadge');
+  mb.className = st.mqtt_connected ? 'badge bg-success' : 'badge bg-danger';
+  mb.innerHTML = `<span class="badge-dot ${st.mqtt_connected ? 'bg-light' : 'bg-warning'}"></span>MQTT: ${st.mqtt_connected ? 'Online' : 'Offline'} (${st.mqtt_host || ''})`;
+  document.getElementById('countsBadge').textContent = `TV: ${st.tv_count} | HVAC: ${st.hvac_count} | Bramki: ${st.gateway_count} | MQTT: ${st.mapping_count}`;
+
+  renderDevices();
+  renderGateways();
+  renderMappings();
+}
+
+function renderDevices() {
+  const tb = document.getElementById('devicesTable');
+  const mapSel = document.getElementById('mapDev');
+  mapSel.innerHTML = allDevices.map(d => `<option value="${d.id}">${d.name} (${d.model || d.type})</option>`).join('');
+
+  if (!allDevices.length) {
+    tb.innerHTML = `<tr><td colspan="5" class="text-center text-secondary py-4">Brak urządzeń. Kliknij <b>Skanuj LAN</b>, aby wykryć telewizory Samsung, lub dodaj bramkę RS485 w zakładce <b>Bramki RS485 / Modbus</b>.</td></tr>`;
+    return;
+  }
+
+  tb.innerHTML = allDevices.map(d => {
+    const st = d.state || {};
+    const isTv = d.type === 'tv';
+    const online = st.online ? '<span class="badge bg-success">Online</span>' : '<span class="badge bg-secondary">Offline</span>';
+    let stateHtml = online;
+    if (isTv) {
+      stateHtml += st.power ? ' <span class="badge bg-info text-dark">Włączony</span>' : ' <span class="badge bg-dark border border-secondary">Standby/Off</span>';
+      if (d.frame_tv) stateHtml += ` <span class="badge bg-warning text-dark">The Frame${st.art_mode ? ' (Art ON)' : ''}</span>`;
+      stateHtml += d.token ? ' <span class="badge bg-primary">Sparowany</span>' : ' <span class="badge bg-outline-warning border border-warning text-warning">Brak tokenu</span>';
+    } else {
+      if ('power' in st) stateHtml += st.power ? ' <span class="badge bg-info text-dark">ON</span>' : ' <span class="badge bg-dark border">OFF</span>';
+      if ('target_temp' in st) stateHtml += ` <span class="badge bg-primary">Zad: ${st.target_temp}°C</span>`;
+      if ('current_temp' in st) stateHtml += ` <span class="badge bg-secondary">Akt: ${st.current_temp}°C</span>`;
+      if ('water_out_temp' in st) stateHtml += ` <span class="badge bg-danger">CO: ${st.water_out_temp}°C</span>`;
+      if ('dhw_current_temp' in st) stateHtml += ` <span class="badge bg-warning text-dark">CWU: ${st.dhw_current_temp}°C</span>`;
+      if ('fan_speed' in st) stateHtml += ` <span class="badge bg-secondary">Bieg: ${st.fan_speed}</span>`;
+    }
+
+    const addr = isTv ? `<div class="mono">${d.ip || ''}</div><small class="text-secondary mono">${d.mac || ''}</small>` : `<div class="mono">${d.nasa_address || ('Unit ' + d.modbus_unit_id)}</div><small class="text-secondary">${d.protocol}</small>`;
+    let actions = '';
+    if (isTv) {
+      actions += `<button class="btn btn-xs btn-sm btn-outline-warning me-1" onclick="pairTv('${d.id}')" title="Paruj TV (zaakceptuj na ekranie)"><i class="bi bi-link-45deg"></i> Paruj</button>`;
+      actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','power','on')" title="Włącz (WoL)"><i class="bi bi-power"></i></button>`;
+      actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','power','off')" title="Wyłącz"><i class="bi bi-moon"></i></button>`;
+      if (d.frame_tv) {
+        actions += `<button class="btn btn-sm btn-outline-info me-1" onclick="sendCmd('${d.id}','art_mode','on')" title="Art Mode ON"><i class="bi bi-easel"></i></button>`;
+      }
+    } else {
+      actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','power','1')" title="Włącz"><i class="bi bi-power"></i></button>`;
+      actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','power','0')" title="Wyłącz"><i class="bi bi-stop-circle"></i></button>`;
+    }
+    actions += `<button class="btn btn-sm btn-outline-primary me-1" onclick="autoMap('${d.id}')" title="Utwórz domyślne mapowania MQTT"><i class="bi bi-magic"></i> Auto-MQTT</button>`;
+    actions += `<button class="btn btn-sm btn-outline-danger" onclick="delDevice('${d.id}')"><i class="bi bi-trash"></i></button>`;
+
+    return `<tr>
+      <td><b>${d.name}</b><br><small class="text-secondary mono">${d.id}</small></td>
+      <td><span class="badge bg-dark border border-info">${d.model || d.type}</span></td>
+      <td>${addr}</td>
+      <td>${stateHtml}</td>
+      <td class="text-end text-nowrap">${actions}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderGateways() {
+  const tb = document.getElementById('gatewaysTable');
+  const sel = document.getElementById('hvacGw');
+  sel.innerHTML = allGateways.map(g => `<option value="${g.id}">${g.name} (${g.host}:${g.port})</option>`).join('');
+
+  if (!allGateways.length) {
+    tb.innerHTML = `<tr><td colspan="6" class="text-center text-secondary py-3">Brak dodanych bramek RS485 / Modbus.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = allGateways.map(g => {
+    const st = g.status || {};
+    const badge = st.connected ? '<span class="badge bg-success">Połączona</span>' : `<span class="badge bg-danger" title="${st.last_error || ''}">Rozłączona</span>`;
+    return `<tr>
+      <td><b>${g.name}</b></td>
+      <td><span class="badge bg-secondary">${g.protocol}</span></td>
+      <td class="mono">${g.host}:${g.port}</td>
+      <td>${badge} ${st.last_error ? `<small class="text-warning d-block">${st.last_error}</small>` : ''}</td>
+      <td class="mono">${st.frames_rx || 0} / ${st.frames_tx || 0}</td>
+      <td class="text-end"><button class="btn btn-sm btn-outline-danger" onclick="delGateway('${g.id}')"><i class="bi bi-trash"></i></button></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderMappings() {
+  const tb = document.getElementById('mappingsTable');
+  if (!allMappings.length) {
+    tb.innerHTML = `<tr><td colspan="5" class="text-center text-secondary py-3">Brak mapowań MQTT. Kliknij <b>Auto-MQTT</b> przy urządzeniu lub dodaj ręcznie powyżej.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = allMappings.map(m => `<tr>
+    <td>${m.device_name}</td>
+    <td class="mono">${m.prop_key}</td>
+    <td><span class="badge bg-info text-dark">${m.component}</span></td>
+    <td>${m.prop_name}</td>
+    <td class="text-end">
+      <button class="btn btn-sm btn-outline-info me-1" onclick="testMapping('${m.id}')"><i class="bi bi-play-fill"></i> Test</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="delMapping('${m.id}')"><i class="bi bi-trash"></i></button>
+    </td>
+  </tr>`).join('');
+}
+
+async function scanLan() {
+  showAlert('Skanuję sieć LAN w poszukiwaniu telewizorów Samsung (port 8001)...', 'info');
+  const subnet = document.getElementById('scanSubnet').value.trim();
+  const r = await api('api/scan/lan', { method: 'POST', body: JSON.stringify({ subnet }) });
+  showAlert(`Przeskanowano ${r.scanned} adresów. Znaleziono TV Samsung: <b>${(r.found || []).length}</b>.`, 'success');
+  await refreshAll();
+}
+
+async function addTv() {
+  const ip = document.getElementById('tvIp').value.trim();
+  const name = document.getElementById('tvName').value.trim();
+  const r = await api('api/devices/tv', { method: 'POST', body: JSON.stringify({ ip, name }) });
+  if (r.ok) { showAlert(`Dodano TV: ${r.device.name} (${r.device.ip})`, 'success'); refreshAll(); }
+  else showAlert(r.error || 'Błąd dodawania TV', 'danger');
+}
+
+async function pairTv(id) {
+  showAlert('Wysyłam prośbę o parowanie — <b>zaakceptuj komunikat na ekranie telewizora!</b>', 'warning');
+  const r = await api(`api/devices/${id}/pair`, { method: 'POST' });
+  showAlert(r.ok ? r.message : (r.error || 'Błąd parowania'), r.ok ? 'success' : 'danger');
+  refreshAll();
+}
+
+async function sendCmd(id, prop, value) {
+  const r = await api(`api/devices/${id}/command`, { method: 'POST', body: JSON.stringify({ prop, value }) });
+  showAlert(r.ok ? `Wysłano komendę ${prop}=${value}` : (r.error || 'Błąd komendy'), r.ok ? 'success' : 'danger');
+  setTimeout(refreshAll, 1000);
+}
+
+async function autoMap(id) {
+  const r = await api(`api/devices/${id}/auto_map`, { method: 'POST' });
+  showAlert(`Utworzono i opublikowano ${r.created} mapowań MQTT Discovery.`, 'success');
+  refreshAll();
+}
+
+async function delDevice(id) {
+  if (!confirm('Usunąć urządzenie?')) return;
+  await api(`api/devices/${id}`, { method: 'DELETE' });
+  refreshAll();
+}
+
+async function addGateway() {
+  const r = await api('api/gateways', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: document.getElementById('gwName').value.trim(),
+      protocol: document.getElementById('gwProto').value,
+      host: document.getElementById('gwHost').value.trim(),
+      port: parseInt(document.getElementById('gwPort').value || '502', 10),
+    }),
+  });
+  if (r.ok) { showAlert('Dodano bramkę HVAC.', 'success'); refreshAll(); }
+}
+
+async function delGateway(id) {
+  await api(`api/gateways/${id}`, { method: 'DELETE' });
+  refreshAll();
+}
+
+async function addHvac() {
+  const r = await api('api/devices/hvac', {
+    method: 'POST',
+    body: JSON.stringify({
+      gateway_id: document.getElementById('hvacGw').value,
+      name: document.getElementById('hvacName').value.trim(),
+      hvac_kind: document.getElementById('hvacKind').value,
+      nasa_address: document.getElementById('hvacAddr').value.trim(),
+    }),
+  });
+  if (r.ok) { showAlert('Dodano jednostkę HVAC.', 'success'); refreshAll(); }
+}
+
+async function addMapping() {
+  const r = await api('api/mappings', {
+    method: 'POST',
+    body: JSON.stringify({
+      device_id: document.getElementById('mapDev').value,
+      prop_key: document.getElementById('mapProp').value,
+      component: document.getElementById('mapComp').value,
+      prop_name: document.getElementById('mapName').value.trim(),
+    }),
+  });
+  if (r.ok) { showAlert('Dodano mapowanie MQTT.', 'success'); refreshAll(); }
+}
+
+async function delMapping(id) {
+  await api(`api/mappings/${id}`, { method: 'DELETE' });
+  refreshAll();
+}
+
+async function testMapping(id) {
+  const r = await api(`api/mappings/${id}/test`, { method: 'POST' });
+  showAlert(`Test mapowania OK: <span class="mono">${JSON.stringify(r.state || {})}</span>`, 'success');
+}
+
+async function republishAll() {
+  const r = await api('api/mappings/republish_all', { method: 'POST' });
+  showAlert(`Opublikowano ponownie ${r.count} konfiguracji MQTT Discovery.`, 'success');
+}
+
+async function loadUnifi() {
+  const r = await api('api/unifi/clients');
+  unifiClients = r.clients || [];
+  showAlert(`Pobrano ${unifiClients.length} klientów (źródło: ${r.source}).`, 'info');
+  renderUnifi();
+}
+
+function renderUnifi() {
+  const q = (document.getElementById('unifiFilter').value || '').toLowerCase();
+  const list = unifiClients.filter(c => !q || `${c.name} ${c.ip} ${c.mac} ${c.oui}`.toLowerCase().includes(q));
+  document.getElementById('unifiTable').innerHTML = list.map(c => `<tr>
+    <td>${c.is_samsung ? '<span class="badge bg-info text-dark me-1">Samsung</span>' : ''}${c.name}</td>
+    <td class="mono">${c.ip || '-'}</td>
+    <td class="mono">${c.mac}</td>
+    <td>${c.online ? '<span class="badge bg-success">Online</span>' : '<span class="badge bg-secondary">Offline</span>'}</td>
+    <td>${c.fixed ? '<span class="badge bg-primary">Stałe IP</span>' : '<span class="text-secondary">DHCP</span>'}</td>
+    <td class="text-end text-nowrap">
+      ${c.ip ? `<button class="btn btn-sm btn-outline-info me-1" onclick="addTvFromUnifi('${c.ip}','${c.name.replace(/'/g,'')}','${c.mac}')">+ TV</button>` : ''}
+      ${c.ip ? `<button class="btn btn-sm btn-outline-warning" onclick="fixIp('${c.mac}','${c.ip}','${c.name.replace(/'/g,'')}')">Fixed IP</button>` : ''}
+    </td>
+  </tr>`).join('');
+}
+
+async function addTvFromUnifi(ip, name, mac) {
+  const r = await api('api/devices/tv', { method: 'POST', body: JSON.stringify({ ip, name, mac }) });
+  showAlert(r.ok ? `Dodano ${r.device.name}` : r.error, r.ok ? 'success' : 'danger');
+  refreshAll();
+}
+
+async function fixIp(mac, ip, name) {
+  const r = await api('api/unifi/fixed_ip', { method: 'POST', body: JSON.stringify({ mac, ip, name }) });
+  showAlert(r.ok ? r.message : r.error, r.ok ? 'success' : 'danger');
+  loadUnifi();
+}
+
+async function loadSettings() {
+  const s = await api('api/settings');
+  document.getElementById('setMqttHost').value = s.mqtt_host || '';
+  document.getElementById('setMqttPort').value = s.mqtt_port || 1883;
+  document.getElementById('setMqttUser').value = s.mqtt_user || '';
+  document.getElementById('setMqttPass').value = s.mqtt_password || '';
+  document.getElementById('setMqttPrefix').value = s.mqtt_prefix || 'samsung_hub';
+  document.getElementById('setUnifiHost').value = s.unifi_host || '';
+  document.getElementById('setUnifiKey').value = s.unifi_api_key || '';
+  document.getElementById('setUnifiUser').value = s.unifi_user || '';
+  document.getElementById('setUnifiPass').value = s.unifi_password || '';
+  document.getElementById('setUnifiSite').value = s.unifi_site || 'default';
+}
+
+async function saveSettings() {
+  await api('api/settings', {
+    method: 'POST',
+    body: JSON.stringify({
+      mqtt_host: document.getElementById('setMqttHost').value.trim(),
+      mqtt_port: parseInt(document.getElementById('setMqttPort').value || '1883', 10),
+      mqtt_user: document.getElementById('setMqttUser').value.trim(),
+      mqtt_password: document.getElementById('setMqttPass').value,
+      mqtt_prefix: document.getElementById('setMqttPrefix').value.trim() || 'samsung_hub',
+      unifi_host: document.getElementById('setUnifiHost').value.trim(),
+      unifi_api_key: document.getElementById('setUnifiKey').value.trim(),
+      unifi_user: document.getElementById('setUnifiUser').value.trim(),
+      unifi_password: document.getElementById('setUnifiPass').value,
+      unifi_site: document.getElementById('setUnifiSite').value.trim() || 'default',
+    }),
+  });
+  showAlert('Zapisano ustawienia i zrestartowano połączenie MQTT.', 'success');
+  setTimeout(refreshAll, 1500);
+}
+
+refreshAll();
+loadSettings();
+setInterval(refreshAll, 15000);
+</script>
+</body>
+</html>
