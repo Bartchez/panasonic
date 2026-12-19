@@ -1,6 +1,6 @@
 name: "Samsung Local UniFi Hub"
 description: "Lokalny mostek Samsung TV (LAN/WebSocket/WoL/Art Mode) oraz HVAC EHS/ERV/AC (RS485 NASA TCP / Modbus TCP) do MQTT z Home Assistant & F&Home Discovery i integracją UniFi — bez chmury SmartThings."
-version: "1.1.0"
+version: "1.1.1"
 slug: "samsung_unifi_hub"
 init: false
 arch:
