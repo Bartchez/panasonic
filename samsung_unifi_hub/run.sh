@@ -1,7 +1,7 @@
 #!/usr/bin/with-contenv bashio
 set -e
 
-bashio::log.info "Uruchamianie Samsung Local UniFi Hub v1.1.1..."
+bashio::log.info "Uruchamianie Samsung Local UniFi Hub v1.2.0..."
 
 mkdir -p /data/samsung_bridge
 export DATA_DIR="/data/samsung_bridge"

@@ -10,12 +10,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from denon_avr import DENON_SOURCES, DenonAVRManager, probe_denon_avr
+from google_cast import GoogleCastATVManager, probe_google_device
 from mqtt_discovery import MQTTDiscoveryBuilder
 from mqtt_service import MQTTService
 from samsung_nasa import SamsungHVACManager
 from samsung_smartthings import SmartThingsClient, SmartThingsManager, classify_smartthings_device, parse_smartthings_status
 from samsung_tv import SamsungTVManager, pair_samsung_tv, probe_samsung_tv
-from storage import Storage
+from storage import DATA_DIR, Storage
 from unifi_service import UniFiManager, scan_lan_arp
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -144,9 +146,22 @@ def on_st_status_update(dev_id: str, new_state: Dict[str, Any]):
     publish_device_mappings(dev_id)
 
 
+def on_generic_status_update(dev_id: str, new_state: Dict[str, Any]):
+    dev = devices.get(dev_id)
+    if not dev:
+        return
+    st = dev.setdefault("state", {})
+    st.update(new_state)
+    dev["last_seen"] = time.time()
+    Storage.save_devices(devices)
+    publish_device_mappings(dev_id)
+
+
 tv_manager = SamsungTVManager(lambda: devices, on_tv_status_update)
 hvac_manager = SamsungHVACManager(lambda: gateways, on_hvac_update)
 st_manager = SmartThingsManager(lambda: settings, lambda: devices, on_st_status_update)
+denon_manager = DenonAVRManager(lambda: devices, on_generic_status_update)
+google_manager = GoogleCastATVManager(DATA_DIR, lambda: devices, on_generic_status_update)
 
 
 def on_mqtt_command(dev_id: str, prop_key: str, payload: str, sub_cmd: str = None):
@@ -189,6 +204,12 @@ def on_mqtt_command(dev_id: str, prop_key: str, payload: str, sub_cmd: str = Non
     elif dev_type == "smartthings":
         res = st_manager.handle_command(dev, prop_key, payload, sub_cmd=sub_cmd)
         logger.info(f"SmartThings cmd {dev_id} {prop_key}/{sub_cmd}={payload} -> {res}")
+    elif dev_type == "denon":
+        res = denon_manager.handle_command(dev, prop_key, payload)
+        logger.info(f"Denon cmd {dev_id} {prop_key}={payload} -> {res}")
+    elif dev_type == "google":
+        res = google_manager.handle_command(dev, prop_key, payload)
+        logger.info(f"Google cmd {dev_id} {prop_key}={payload} -> {res}")
 
 
 def republish_all_discovery():
@@ -221,6 +242,8 @@ def on_startup():
     tv_manager.start()
     hvac_manager.start()
     st_manager.start()
+    denon_manager.start()
+    google_manager.start()
 
 
 @app.on_event("shutdown")
@@ -228,6 +251,8 @@ def on_shutdown():
     tv_manager.stop()
     hvac_manager.stop()
     st_manager.stop()
+    denon_manager.stop()
+    google_manager.stop()
     mqtt_service.stop()
 
 
@@ -254,6 +279,8 @@ def api_status():
     tv_count = sum(1 for d in devices.values() if d.get("type") == "tv")
     hvac_count = sum(1 for d in devices.values() if d.get("type") == "hvac")
     st_count = sum(1 for d in devices.values() if d.get("type") == "smartthings")
+    google_count = sum(1 for d in devices.values() if d.get("type") == "google")
+    denon_count = sum(1 for d in devices.values() if d.get("type") == "denon")
     return {
         "mqtt_connected": mqtt_service.is_connected,
         "mqtt_host": settings.get("mqtt_host"),
@@ -261,6 +288,8 @@ def api_status():
         "tv_count": tv_count,
         "hvac_count": hvac_count,
         "smartthings_count": st_count,
+        "google_count": google_count,
+        "denon_count": denon_count,
         "smartthings_configured": bool((settings.get("smartthings_token") or "").strip()),
         "smartthings_error": st_manager.last_error,
         "gateway_count": len(gateways),
@@ -339,29 +368,58 @@ async def api_scan_lan(request: Request):
                 candidate_ips.append(ip)
 
     found = []
+
+    def _probe_all(ip: str):
+        hits = []
+        tv = probe_samsung_tv(ip, 1.3)
+        if tv:
+            hits.append(("tv", tv))
+        g = probe_google_device(ip, 1.3)
+        if g:
+            hits.append(("google", g))
+        dn = probe_denon_avr(ip, 1.3)
+        if dn:
+            hits.append(("denon", dn))
+        return hits
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as ex:
-        futures = {ex.submit(probe_samsung_tv, ip, 1.5): ip for ip in candidate_ips}
+        futures = {ex.submit(_probe_all, ip): ip for ip in candidate_ips}
         for fut in concurrent.futures.as_completed(futures):
-            info = fut.result()
-            if info:
+            for kind, info in fut.result():
                 dev_id = info["id"]
                 existing = devices.get(dev_id, {})
-                devices[dev_id] = {
-                    "id": dev_id,
-                    "name": existing.get("name") or info["name"],
-                    "type": "tv",
-                    "model": info["model"],
-                    "ip": info["ip"],
-                    "mac": info["mac"] or existing.get("mac", ""),
-                    "token": existing.get("token", ""),
-                    "frame_tv": info["frame_tv"],
-                    "state": {
-                        "online": True,
-                        "power": info["power"],
-                        "power_state": info["power_state"],
-                    },
-                    "last_seen": time.time(),
-                }
+                if kind == "tv":
+                    devices[dev_id] = {
+                        "id": dev_id,
+                        "name": existing.get("name") or info["name"],
+                        "type": "tv",
+                        "model": info["model"],
+                        "ip": info["ip"],
+                        "mac": info["mac"] or existing.get("mac", ""),
+                        "token": existing.get("token", ""),
+                        "frame_tv": info["frame_tv"],
+                        "state": {
+                            "online": True,
+                            "power": info["power"],
+                            "power_state": info["power_state"],
+                        },
+                        "last_seen": time.time(),
+                    }
+                elif kind == "google":
+                    devices[dev_id] = {
+                        **info,
+                        "name": existing.get("name") or info["name"],
+                        "mac": info["mac"] or existing.get("mac", ""),
+                        "atv_paired": existing.get("atv_paired", False),
+                        "state": {**(existing.get("state") or {}), **info["state"]},
+                        "last_seen": time.time(),
+                    }
+                elif kind == "denon":
+                    devices[dev_id] = {
+                        **info,
+                        "name": existing.get("name") or info["name"],
+                        "last_seen": time.time(),
+                    }
                 found.append(devices[dev_id])
 
     if found:
@@ -483,6 +541,66 @@ def api_pair_tv(dev_id: str):
     return res
 
 
+@app.post("/api/devices/denon")
+async def api_add_denon(request: Request):
+    body = await request.json()
+    ip = (body.get("ip") or "").strip()
+    name = (body.get("name") or "").strip()
+    if not ip:
+        return JSONResponse({"ok": False, "error": "Podaj adres IP amplitunera Denon"}, status_code=400)
+    info = probe_denon_avr(ip, timeout=2.5)
+    if not info:
+        return JSONResponse({"ok": False, "error": f"Nie wykryto amplitunera Denon pod adresem {ip}"}, status_code=404)
+    dev_id = info["id"]
+    devices[dev_id] = {**info, "name": name or info["name"], "last_seen": time.time()}
+    Storage.save_devices(devices)
+    return {"ok": True, "device": devices[dev_id]}
+
+
+@app.post("/api/devices/google")
+async def api_add_google(request: Request):
+    body = await request.json()
+    ip = (body.get("ip") or "").strip()
+    name = (body.get("name") or "").strip()
+    if not ip:
+        return JSONResponse({"ok": False, "error": "Podaj adres IP urządzenia Google / Android TV"}, status_code=400)
+    info = probe_google_device(ip, timeout=2.5)
+    if not info:
+        return JSONResponse({"ok": False, "error": f"Nie wykryto urządzenia Google Cast / Android TV pod adresem {ip}"}, status_code=404)
+    dev_id = info["id"]
+    existing = devices.get(dev_id, {})
+    devices[dev_id] = {
+        **info,
+        "name": name or existing.get("name") or info["name"],
+        "atv_paired": existing.get("atv_paired", False),
+        "last_seen": time.time(),
+    }
+    Storage.save_devices(devices)
+    return {"ok": True, "device": devices[dev_id]}
+
+
+@app.post("/api/devices/{dev_id}/androidtv/pair_start")
+def api_atv_pair_start(dev_id: str):
+    dev = devices.get(dev_id)
+    if not dev or dev.get("type") != "google":
+        return JSONResponse({"ok": False, "error": "To nie jest urządzenie Android TV"}, status_code=400)
+    return google_manager.start_atv_pairing(dev_id, dev["ip"])
+
+
+@app.post("/api/devices/{dev_id}/androidtv/pair_finish")
+async def api_atv_pair_finish(dev_id: str, request: Request):
+    dev = devices.get(dev_id)
+    if not dev or dev.get("type") != "google":
+        return JSONResponse({"ok": False, "error": "To nie jest urządzenie Android TV"}, status_code=400)
+    body = await request.json()
+    pin = (body.get("pin") or "").strip()
+    res = google_manager.finish_atv_pairing(dev_id, dev["ip"], pin)
+    if res.get("ok"):
+        dev["atv_paired"] = True
+        Storage.save_devices(devices)
+    return res
+
+
 @app.post("/api/devices/{dev_id}/poll")
 def api_poll_device(dev_id: str):
     dev = devices.get(dev_id)
@@ -493,6 +611,12 @@ def api_poll_device(dev_id: str):
         return {"ok": True, "state": st}
     if dev.get("type") == "smartthings":
         st = st_manager.poll_single(dev_id, dev)
+        return {"ok": True, "state": st}
+    if dev.get("type") == "denon":
+        st = denon_manager.poll_single(dev_id, dev)
+        return {"ok": True, "state": st}
+    if dev.get("type") == "google":
+        st = google_manager.poll_single(dev_id, dev)
         return {"ok": True, "state": st}
     publish_device_mappings(dev_id)
     return {"ok": True, "state": dev.get("state", {})}
@@ -515,6 +639,10 @@ async def api_device_command(dev_id: str, request: Request):
         return res
     if dev.get("type") == "smartthings":
         return st_manager.handle_command(dev, prop, value, sub_cmd=sub_cmd)
+    if dev.get("type") == "denon":
+        return denon_manager.handle_command(dev, prop, value)
+    if dev.get("type") == "google":
+        return google_manager.handle_command(dev, prop, value)
     return hvac_manager.send_hvac_command(dev, prop, value)
 
 
@@ -569,6 +697,21 @@ def api_auto_map_device(dev_id: str):
         specs.append(("power", f"{dev['name']} Zasilanie", "switch", {}))
         if dev.get("frame_tv"):
             specs.append(("art_mode", f"{dev['name']} Art Mode", "switch", {}))
+    elif dev.get("type") == "denon":
+        specs.append(("power", f"{dev['name']} Zasilanie", "switch", {}))
+        specs.append(("mute", f"{dev['name']} Wyciszenie", "switch", {}))
+        specs.append(("volume", f"{dev['name']} Głośność", "number", {"min": 0, "max": 98, "step": 1}))
+        specs.append(("source", f"{dev['name']} Źródło", "select", {"options": DENON_SOURCES}))
+        if "zone2_power" in (dev.get("state") or {}):
+            specs.append(("zone2_power", f"{dev['name']} Strefa 2", "switch", {}))
+    elif dev.get("type") == "google":
+        if dev.get("has_androidtv"):
+            specs.append(("power", f"{dev['name']} Zasilanie", "switch", {}))
+        else:
+            specs.append(("is_active", f"{dev['name']} Aktywny", "binary_sensor", {}))
+        specs.append(("mute", f"{dev['name']} Wyciszenie", "switch", {}))
+        specs.append(("volume", f"{dev['name']} Głośność", "number", {"min": 0, "max": 100, "step": 2, "unit": "%"}))
+        specs.append(("app_name", f"{dev['name']} Aplikacja", "sensor", {}))
     elif dev.get("type") == "smartthings":
         st_kind = dev.get("st_kind", "other")
         st_state = dev.get("state") or {}

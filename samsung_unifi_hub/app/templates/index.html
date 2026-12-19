@@ -23,7 +23,7 @@
       <img src="static/icon.png" alt="Logo" style="width:40px;height:40px;object-fit:contain;border-radius:8px;background:#fff;padding:3px;">
       <div>
         <h4 class="mb-0">Samsung Local UniFi Hub</h4>
-        <small class="text-secondary">Lokalne sterowanie Samsung TV (LAN) + EHS/ERV/AC (RS485 NASA / Modbus TCP) → MQTT bez chmury SmartThings</small>
+        <small class="text-secondary">Lokalny mostek LAN → MQTT: Samsung TV + HVAC (RS485/SmartThings) + Google Cast / Android TV (Mi) + Denon AVR</small>
       </div>
     </div>
     <div class="d-flex align-items-center gap-2">
@@ -49,21 +49,28 @@
       <div class="row g-3 mb-3">
         <div class="col-md-5">
           <div class="card p-3 h-100">
-            <h6 class="mb-2"><i class="bi bi-search text-info me-1"></i>Wykryj TV Samsung w sieci LAN</h6>
+            <h6 class="mb-2"><i class="bi bi-search text-info me-1"></i>Skanuj sieć LAN (TV + Google/Mi + Denon)</h6>
             <div class="input-group input-group-sm mb-2">
               <input id="scanSubnet" class="form-control" placeholder="Podsieć np. 192.168.1 (puste = UniFi/ARP)">
               <button class="btn btn-info" onclick="scanLan()"><i class="bi bi-radar me-1"></i>Skanuj LAN</button>
             </div>
-            <small class="text-secondary">Lokalnie bez chmury (port <code>8001/8002</code>, WoL, Art Mode).</small>
+            <small class="text-secondary">Wykrywa: <b>Samsung TV</b> (8001), <b>Chromecast / Mi Projector / Android TV</b> (8008/6466) i <b>Denon AVR</b> (8080/80).</small>
           </div>
         </div>
         <div class="col-md-4">
           <div class="card p-3 h-100">
-            <h6 class="mb-2"><i class="bi bi-plus-circle text-success me-1"></i>Dodaj TV Samsung ręcznie</h6>
+            <h6 class="mb-2"><i class="bi bi-plus-circle text-success me-1"></i>Dodaj urządzenie po IP</h6>
             <div class="row g-2">
-              <div class="col-5"><input id="tvIp" class="form-control form-control-sm" placeholder="IP np. 192.168.1.50"></div>
-              <div class="col-4"><input id="tvName" class="form-control form-control-sm" placeholder="Nazwa"></div>
-              <div class="col-3"><button class="btn btn-sm btn-success w-100" onclick="addTv()">Dodaj</button></div>
+              <div class="col-4">
+                <select id="manualType" class="form-select form-select-sm">
+                  <option value="tv">Samsung TV</option>
+                  <option value="google">Google / Mi</option>
+                  <option value="denon">Denon AVR</option>
+                </select>
+              </div>
+              <div class="col-5"><input id="tvIp" class="form-control form-control-sm" placeholder="IP np. 192.168.1.86"></div>
+              <div class="col-3"><button class="btn btn-sm btn-success w-100" onclick="addManualDev()">Dodaj</button></div>
+              <div class="col-12"><input id="tvName" class="form-control form-control-sm" placeholder="Własna nazwa (opcjonalnie)"></div>
             </div>
           </div>
         </div>
@@ -159,6 +166,12 @@
           <div class="col-md-2">
             <select id="mapProp" class="form-select form-select-sm">
               <option value="power">power (zasilanie)</option>
+              <option value="mute">mute (wyciszenie)</option>
+              <option value="volume">volume (głośność)</option>
+              <option value="source">source (źródło Denon)</option>
+              <option value="zone2_power">zone2_power (Denon Strefa 2)</option>
+              <option value="app_name">app_name (aplikacja Google/Mi)</option>
+              <option value="is_active">is_active (aktywność Cast)</option>
               <option value="art_mode">art_mode (The Frame)</option>
               <option value="climate">climate (ogrzewanie/klima)</option>
               <option value="dhw_climate">dhw_climate (CWU EHS)</option>
@@ -179,6 +192,8 @@
               <option value="fan">fan (wentylator ERV)</option>
               <option value="sensor">sensor</option>
               <option value="binary_sensor">binary_sensor</option>
+              <option value="number">number (suwak głośności)</option>
+              <option value="select">select (wybór źródła)</option>
               <option value="light">light</option>
             </select>
           </div>
@@ -280,7 +295,7 @@ async function refreshAll() {
   const mb = document.getElementById('mqttBadge');
   mb.className = st.mqtt_connected ? 'badge bg-success' : 'badge bg-danger';
   mb.innerHTML = `<span class="badge-dot ${st.mqtt_connected ? 'bg-light' : 'bg-warning'}"></span>MQTT: ${st.mqtt_connected ? 'Online' : 'Offline'} (${st.mqtt_host || ''})`;
-  document.getElementById('countsBadge').textContent = `TV: ${st.tv_count} | HVAC LAN: ${st.hvac_count} | SmartThings: ${st.smartthings_count || 0} | MQTT: ${st.mapping_count}`;
+  document.getElementById('countsBadge').textContent = `TV: ${st.tv_count} | Google: ${st.google_count || 0} | Denon: ${st.denon_count || 0} | HVAC: ${st.hvac_count} | ST: ${st.smartthings_count || 0} | MQTT: ${st.mapping_count}`;
 
   renderDevices();
   renderGateways();
@@ -301,12 +316,30 @@ function renderDevices() {
     const st = d.state || {};
     const isTv = d.type === 'tv';
     const isSt = d.type === 'smartthings';
+    const isDenon = d.type === 'denon';
+    const isGoogle = d.type === 'google';
     const online = st.online ? '<span class="badge bg-success">Online</span>' : '<span class="badge bg-secondary">Offline</span>';
     let stateHtml = online;
     if (isTv) {
       stateHtml += st.power ? ' <span class="badge bg-info text-dark">Włączony</span>' : ' <span class="badge bg-dark border border-secondary">Standby/Off</span>';
       if (d.frame_tv) stateHtml += ` <span class="badge bg-warning text-dark">The Frame${st.art_mode ? ' (Art ON)' : ''}</span>`;
       stateHtml += d.token ? ' <span class="badge bg-primary">Sparowany</span>' : ' <span class="badge bg-outline-warning border border-warning text-warning">Brak tokenu</span>';
+    } else if (isDenon) {
+      stateHtml += st.power ? ' <span class="badge bg-info text-dark">ON</span>' : ' <span class="badge bg-dark border">Standby</span>';
+      if ('volume' in st) stateHtml += ` <span class="badge bg-primary">Vol: ${st.volume}</span>`;
+      if (st.source) stateHtml += ` <span class="badge bg-warning text-dark">${st.source}</span>`;
+      if (st.mute) stateHtml += ' <span class="badge bg-danger">MUTE</span>';
+      if (st.zone2_power) stateHtml += ' <span class="badge bg-secondary">Z2 ON</span>';
+    } else if (isGoogle) {
+      if (d.has_androidtv) {
+        stateHtml += st.power ? ' <span class="badge bg-info text-dark">ON</span>' : ' <span class="badge bg-dark border">Standby</span>';
+        stateHtml += d.atv_paired ? ' <span class="badge bg-primary">PIN OK</span>' : ' <span class="badge border border-warning text-warning">Wymaga PIN</span>';
+      } else {
+        stateHtml += st.is_active ? ' <span class="badge bg-info text-dark">Gra</span>' : ' <span class="badge bg-dark border">Bezczynny</span>';
+      }
+      if (st.app_name) stateHtml += ` <span class="badge bg-secondary">${st.app_name}</span>`;
+      if ('volume' in st) stateHtml += ` <span class="badge bg-dark border border-info">Vol: ${st.volume}%</span>`;
+      if (st.mute) stateHtml += ' <span class="badge bg-danger">MUTE</span>';
     } else {
       if ('power' in st) stateHtml += st.power ? ' <span class="badge bg-info text-dark">ON</span>' : ' <span class="badge bg-dark border">OFF</span>';
       if ('mode' in st) stateHtml += ` <span class="badge bg-dark border border-info">${st.mode}</span>`;
@@ -318,19 +351,37 @@ function renderDevices() {
       if (st.windfree) stateHtml += ' <span class="badge bg-info text-dark">WindFree</span>';
     }
 
-    const addr = isTv
+    const addr = (isTv || isDenon || isGoogle)
       ? `<div class="mono">${d.ip || ''}</div><small class="text-secondary mono">${d.mac || ''}</small>`
       : isSt
         ? `<span class="badge bg-primary">SmartThings</span><br><small class="text-secondary mono">${(d.st_device_id || '').slice(0, 14)}...</small>`
         : `<div class="mono">${d.nasa_address || ('Unit ' + d.modbus_unit_id)}</div><small class="text-secondary">${d.protocol}</small>`;
     let actions = '';
     if (isTv) {
-      actions += `<button class="btn btn-xs btn-sm btn-outline-warning me-1" onclick="pairTv('${d.id}')" title="Paruj TV (zaakceptuj na ekranie)"><i class="bi bi-link-45deg"></i> Paruj</button>`;
+      actions += `<button class="btn btn-sm btn-outline-warning me-1" onclick="pairTv('${d.id}')" title="Paruj TV"><i class="bi bi-link-45deg"></i> Paruj</button>`;
       actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','power','on')" title="Włącz (WoL)"><i class="bi bi-power"></i></button>`;
       actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','power','off')" title="Wyłącz"><i class="bi bi-moon"></i></button>`;
       if (d.frame_tv) {
         actions += `<button class="btn btn-sm btn-outline-info me-1" onclick="sendCmd('${d.id}','art_mode','on')" title="Art Mode ON"><i class="bi bi-easel"></i></button>`;
       }
+    } else if (isDenon) {
+      actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','power','on')" title="Włącz"><i class="bi bi-power"></i></button>`;
+      actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','power','off')" title="Standby"><i class="bi bi-moon"></i></button>`;
+      actions += `<button class="btn btn-sm btn-outline-light me-1" onclick="sendCmd('${d.id}','volume_down','1')" title="Ciszej"><i class="bi bi-volume-down"></i></button>`;
+      actions += `<button class="btn btn-sm btn-outline-light me-1" onclick="sendCmd('${d.id}','volume_up','1')" title="Głośniej"><i class="bi bi-volume-up"></i></button>`;
+      actions += `<button class="btn btn-sm btn-outline-warning me-1" onclick="sendCmd('${d.id}','mute','${st.mute ? '0' : '1'}')" title="Mute"><i class="bi bi-volume-mute"></i></button>`;
+    } else if (isGoogle) {
+      if (d.has_androidtv) {
+        actions += `<button class="btn btn-sm btn-outline-warning me-1" onclick="pairAndroidTv('${d.id}')" title="Paruj kodem PIN z ekranu"><i class="bi bi-key"></i> PIN</button>`;
+        actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','power','on')" title="Włącz"><i class="bi bi-power"></i></button>`;
+        actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','power','off')" title="Wyłącz"><i class="bi bi-moon"></i></button>`;
+        actions += `<button class="btn btn-sm btn-outline-info me-1" onclick="sendCmd('${d.id}','key','TV_INPUT')" title="Przełącz HDMI"><i class="bi bi-display"></i></button>`;
+      } else {
+        actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','play','1')" title="Play"><i class="bi bi-play-fill"></i></button>`;
+        actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','pause','1')" title="Pause"><i class="bi bi-pause-fill"></i></button>`;
+        actions += `<button class="btn btn-sm btn-outline-warning me-1" onclick="sendCmd('${d.id}','stop','1')" title="Stop"><i class="bi bi-stop-fill"></i></button>`;
+      }
+      actions += `<button class="btn btn-sm btn-outline-light me-1" onclick="sendCmd('${d.id}','mute','${st.mute ? '0' : '1'}')" title="Mute"><i class="bi bi-volume-mute"></i></button>`;
     } else {
       actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','power','1')" title="Włącz"><i class="bi bi-power"></i></button>`;
       actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','power','0')" title="Wyłącz"><i class="bi bi-stop-circle"></i></button>`;
@@ -393,19 +444,31 @@ function renderMappings() {
 }
 
 async function scanLan() {
-  showAlert('Skanuję sieć LAN w poszukiwaniu telewizorów Samsung (port 8001)...', 'info');
+  showAlert('Skanuję sieć LAN (Samsung TV, Google Cast / Mi Projector / Android TV, Denon AVR)...', 'info');
   const subnet = document.getElementById('scanSubnet').value.trim();
   const r = await api('api/scan/lan', { method: 'POST', body: JSON.stringify({ subnet }) });
-  showAlert(`Przeskanowano ${r.scanned} adresów. Znaleziono TV Samsung: <b>${(r.found || []).length}</b>.`, 'success');
+  showAlert(`Przeskanowano ${r.scanned} adresów. Znaleziono urządzeń: <b>${(r.found || []).length}</b>.`, 'success');
   await refreshAll();
 }
 
-async function addTv() {
+async function addManualDev() {
+  const kind = document.getElementById('manualType').value;
   const ip = document.getElementById('tvIp').value.trim();
   const name = document.getElementById('tvName').value.trim();
-  const r = await api('api/devices/tv', { method: 'POST', body: JSON.stringify({ ip, name }) });
-  if (r.ok) { showAlert(`Dodano TV: ${r.device.name} (${r.device.ip})`, 'success'); refreshAll(); }
-  else showAlert(r.error || 'Błąd dodawania TV', 'danger');
+  const r = await api(`api/devices/${kind}`, { method: 'POST', body: JSON.stringify({ ip, name }) });
+  if (r.ok) { showAlert(`Dodano: ${r.device.name} (${r.device.ip})`, 'success'); refreshAll(); }
+  else showAlert(r.error || 'Błąd dodawania urządzenia', 'danger');
+}
+
+async function pairAndroidTv(id) {
+  showAlert('Wysyłam prośbę o parowanie Android TV — sprawdź ekran projektora/TV!', 'warning');
+  const r1 = await api(`api/devices/${id}/androidtv/pair_start`, { method: 'POST' });
+  if (!r1.ok) { showAlert(r1.error || 'Błąd startu parowania', 'danger'); return; }
+  const pin = prompt('Wpisz 6-znakowy kod PIN wyświetlony na ekranie urządzenia:');
+  if (!pin) return;
+  const r2 = await api(`api/devices/${id}/androidtv/pair_finish`, { method: 'POST', body: JSON.stringify({ pin }) });
+  showAlert(r2.ok ? r2.message : (r2.error || 'Błąd potwierdzenia PIN'), r2.ok ? 'success' : 'danger');
+  refreshAll();
 }
 
 async function pairTv(id) {

@@ -144,6 +144,24 @@ class MQTTDiscoveryBuilder:
             })
             return discovery_topic, config
 
+        if component == "number":
+            config.update({
+                "command_topic": cmd_topic,
+                "min": float(extra.get("min", 0)),
+                "max": float(extra.get("max", 100)),
+                "step": float(extra.get("step", 1)),
+            })
+            if extra.get("unit"):
+                config["unit_of_measurement"] = extra["unit"]
+            return discovery_topic, config
+
+        if component == "select":
+            config.update({
+                "command_topic": cmd_topic,
+                "options": extra.get("options") or ["SAT/CBL", "BD", "DVD", "GAME", "MPLAY", "TV", "CD", "NET", "BT"],
+            })
+            return discovery_topic, config
+
         if component in ("sensor", "binary_sensor"):
             unit = (extra.get("unit") or "").strip()
             dev_class = (extra.get("device_class") or "").strip()
