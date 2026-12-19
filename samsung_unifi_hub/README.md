@@ -1,4 +1,4 @@
-# Samsung Local UniFi Hub
+# Player Local Hub
 
 Lokalny mostek urządzeń Samsung do MQTT (Home Assistant & F&Home Discovery) bez chmury SmartThings.
 

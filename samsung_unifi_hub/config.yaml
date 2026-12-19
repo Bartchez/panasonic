@@ -1,6 +1,6 @@
-name: "Samsung Local UniFi Hub"
+name: "Player Local Hub"
 description: "Lokalny mostek LAN do MQTT (HA & F&Home Discovery): Samsung TV, HVAC EHS/ERV/AC (RS485 NASA/Modbus + SmartThings), Google Cast / Android TV (Mi Projector, Chromecast) oraz Denon AVR."
-version: "1.2.0"
+version: "1.2.1"
 slug: "samsung_unifi_hub"
 init: false
 arch:
@@ -13,11 +13,11 @@ boot: auto
 ingress: true
 ingress_port: 8108
 panel_icon: "mdi:television-classic"
-panel_title: "Samsung Local Hub"
+panel_title: "Player Local Hub"
 ports:
   8108/tcp: null
 ports_description:
-  8108/tcp: "Panel WWW - Samsung Local UniFi Hub (opcjonalny port zewnętrzny)"
+  8108/tcp: "Panel WWW - Player Local Hub (opcjonalny port zewnętrzny)"
 options:
   mqtt_host: "192.168.1.21"
   mqtt_port: 1883

@@ -1,4 +1,4 @@
-# Samsung Local UniFi Hub – Home Assistant Add-on Repository
+# Player Local Hub – Home Assistant Add-on Repository
 
 Lokalny mostek **Samsung LAN / RS485 NASA / Modbus TCP → MQTT** z **Home Assistant & F&Home MQTT Discovery** oraz integracją **UniFi OS** — bez chmury SmartThings.
 
@@ -13,7 +13,7 @@ Lokalny mostek **Samsung LAN / RS485 NASA / Modbus TCP → MQTT** z **Home Assis
    ```
    https://github.com/Bartchez/panasonic
    ```
-4. Kliknij **Dodaj**, odśwież stronę sklepu i zainstaluj **Samsung Local UniFi Hub**.
+4. Kliknij **Dodaj**, odśwież stronę sklepu i zainstaluj **Player Local Hub**.
 
 ## ✨ Główne funkcje
 - **Lokalne sterowanie TV Samsung (Tizen 2016–2026, w tym The Frame & QLED)** po sieci LAN:

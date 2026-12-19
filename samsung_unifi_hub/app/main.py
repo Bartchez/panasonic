@@ -23,7 +23,7 @@ from unifi_service import UniFiManager, scan_lan_arp
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("SamsungLocalHub")
 
-app = FastAPI(title="Samsung Local UniFi Hub", root_path_in_servers=False)
+app = FastAPI(title="Player Local Hub", root_path_in_servers=False)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
