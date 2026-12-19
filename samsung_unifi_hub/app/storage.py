@@ -36,6 +36,8 @@ class Storage:
             "unifi_password": "",
             "unifi_site": "default",
             "unifi_verify_ssl": False,
+            "smartthings_token": "",
+            "smartthings_poll_interval": 30,
         }
 
         if os.path.exists(ha_options_file):

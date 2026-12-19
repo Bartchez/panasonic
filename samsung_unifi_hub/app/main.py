@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from mqtt_discovery import MQTTDiscoveryBuilder
 from mqtt_service import MQTTService
 from samsung_nasa import SamsungHVACManager
+from samsung_smartthings import SmartThingsClient, SmartThingsManager, classify_smartthings_device, parse_smartthings_status
 from samsung_tv import SamsungTVManager, pair_samsung_tv, probe_samsung_tv
 from storage import Storage
 from unifi_service import UniFiManager, scan_lan_arp
@@ -132,8 +133,20 @@ def on_hvac_update(dev_id: str, meta: Dict[str, Any], new_state: Dict[str, Any])
     publish_device_mappings(dev_id)
 
 
+def on_st_status_update(dev_id: str, new_state: Dict[str, Any]):
+    dev = devices.get(dev_id)
+    if not dev:
+        return
+    st = dev.setdefault("state", {})
+    st.update(new_state)
+    dev["last_seen"] = time.time()
+    Storage.save_devices(devices)
+    publish_device_mappings(dev_id)
+
+
 tv_manager = SamsungTVManager(lambda: devices, on_tv_status_update)
 hvac_manager = SamsungHVACManager(lambda: gateways, on_hvac_update)
+st_manager = SmartThingsManager(lambda: settings, lambda: devices, on_st_status_update)
 
 
 def on_mqtt_command(dev_id: str, prop_key: str, payload: str, sub_cmd: str = None):
@@ -173,6 +186,9 @@ def on_mqtt_command(dev_id: str, prop_key: str, payload: str, sub_cmd: str = Non
         else:
             res = hvac_manager.send_hvac_command(dev, prop_key, payload)
         logger.info(f"HVAC cmd {dev_id} {prop_key}/{sub_cmd}={payload} -> {res}")
+    elif dev_type == "smartthings":
+        res = st_manager.handle_command(dev, prop_key, payload, sub_cmd=sub_cmd)
+        logger.info(f"SmartThings cmd {dev_id} {prop_key}/{sub_cmd}={payload} -> {res}")
 
 
 def republish_all_discovery():
@@ -204,12 +220,14 @@ def on_startup():
     mqtt_service.start()
     tv_manager.start()
     hvac_manager.start()
+    st_manager.start()
 
 
 @app.on_event("shutdown")
 def on_shutdown():
     tv_manager.stop()
     hvac_manager.stop()
+    st_manager.stop()
     mqtt_service.stop()
 
 
@@ -235,12 +253,16 @@ def index(request: Request):
 def api_status():
     tv_count = sum(1 for d in devices.values() if d.get("type") == "tv")
     hvac_count = sum(1 for d in devices.values() if d.get("type") == "hvac")
+    st_count = sum(1 for d in devices.values() if d.get("type") == "smartthings")
     return {
         "mqtt_connected": mqtt_service.is_connected,
         "mqtt_host": settings.get("mqtt_host"),
         "mqtt_prefix": settings.get("mqtt_prefix", "samsung_hub"),
         "tv_count": tv_count,
         "hvac_count": hvac_count,
+        "smartthings_count": st_count,
+        "smartthings_configured": bool((settings.get("smartthings_token") or "").strip()),
+        "smartthings_error": st_manager.last_error,
         "gateway_count": len(gateways),
         "mapping_count": len(mappings),
         "gateway_status": hvac_manager.gateway_status,
@@ -469,6 +491,9 @@ def api_poll_device(dev_id: str):
     if dev.get("type") == "tv":
         st = tv_manager.poll_single(dev_id, dev)
         return {"ok": True, "state": st}
+    if dev.get("type") == "smartthings":
+        st = st_manager.poll_single(dev_id, dev)
+        return {"ok": True, "state": st}
     publish_device_mappings(dev_id)
     return {"ok": True, "state": dev.get("state", {})}
 
@@ -481,13 +506,54 @@ async def api_device_command(dev_id: str, request: Request):
     body = await request.json()
     prop = (body.get("prop") or "").strip()
     value = body.get("value", "")
+    sub_cmd = body.get("sub_cmd")
     if dev.get("type") == "tv":
         res = tv_manager.handle_command(dev, prop, str(value))
         if res.get("token") and res["token"] != dev.get("token"):
             dev["token"] = res["token"]
             Storage.save_devices(devices)
         return res
+    if dev.get("type") == "smartthings":
+        return st_manager.handle_command(dev, prop, value, sub_cmd=sub_cmd)
     return hvac_manager.send_hvac_command(dev, prop, value)
+
+
+@app.post("/api/smartthings/test")
+def api_smartthings_test():
+    client = SmartThingsClient(settings.get("smartthings_token", ""))
+    return client.test_connection()
+
+
+@app.post("/api/smartthings/sync")
+def api_smartthings_sync():
+    client = SmartThingsClient(settings.get("smartthings_token", ""))
+    if not client.token:
+        return JSONResponse({"ok": False, "error": "Wpisz token SmartThings (PAT) w zakładce Ustawienia"}, status_code=400)
+    try:
+        raw_list = client.list_devices()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    synced = []
+    for raw in raw_list:
+        meta = classify_smartthings_device(raw)
+        dev_id = meta["id"]
+        existing = devices.get(dev_id, {})
+        st_status = client.get_device_status(meta["st_device_id"])
+        parsed_state = parse_smartthings_status(st_status) if st_status else existing.get("state", {})
+
+        devices[dev_id] = {
+            **meta,
+            "name": existing.get("name") or meta["name"],
+            "state": parsed_state,
+            "last_seen": time.time(),
+        }
+        synced.append(devices[dev_id])
+
+    Storage.save_devices(devices)
+    for d in synced:
+        publish_device_mappings(d["id"])
+    return {"ok": True, "count": len(synced), "devices": synced}
 
 
 @app.post("/api/devices/{dev_id}/auto_map")
@@ -503,6 +569,28 @@ def api_auto_map_device(dev_id: str):
         specs.append(("power", f"{dev['name']} Zasilanie", "switch", {}))
         if dev.get("frame_tv"):
             specs.append(("art_mode", f"{dev['name']} Art Mode", "switch", {}))
+    elif dev.get("type") == "smartthings":
+        st_kind = dev.get("st_kind", "other")
+        st_state = dev.get("state") or {}
+        if st_kind == "erv":
+            specs.append(("power", f"{dev['name']} Zasilanie", "switch", {}))
+            specs.append(("fan_speed", f"{dev['name']} Wentylator", "fan", {}))
+            if "current_temp" in st_state:
+                specs.append(("current_temp", f"{dev['name']} Temperatura", "sensor", {"unit": "°C", "device_class": "temperature"}))
+        elif st_kind in ("ehs", "ac"):
+            specs.append(("climate", f"{dev['name']} Klimatyzacja/Ogrzewanie", "climate", {"min_temp": 16, "max_temp": 35, "temp_step": 0.5}))
+            if "dhw_current_temp" in st_state or "dhw_target_temp" in st_state or st_kind == "ehs":
+                specs.append(("dhw_climate", f"{dev['name']} CWU", "climate", {"min_temp": 30, "max_temp": 60, "temp_step": 1.0}))
+            if "windfree" in st_state:
+                specs.append(("windfree", f"{dev['name']} WindFree", "switch", {}))
+            if "fan_speed" in st_state:
+                specs.append(("fan_speed", f"{dev['name']} Nawiew", "fan", {}))
+            if "outdoor_temp" in st_state:
+                specs.append(("outdoor_temp", f"{dev['name']} Temp. zewnętrzna", "sensor", {"unit": "°C", "device_class": "temperature"}))
+            if "humidity" in st_state:
+                specs.append(("humidity", f"{dev['name']} Wilgotność", "sensor", {"unit": "%", "device_class": "humidity"}))
+        else:
+            specs.append(("power", f"{dev['name']} Zasilanie", "switch", {}))
     elif dev.get("hvac_kind") == "erv":
         specs.append(("power", f"{dev['name']} Zasilanie", "switch", {}))
         specs.append(("fan_speed", f"{dev['name']} Wentylator", "fan", {}))

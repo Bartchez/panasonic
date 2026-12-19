@@ -43,24 +43,34 @@
     <!-- TAB 1: URZĄDZENIA -->
     <div class="tab-pane fade show active" id="tabDevices">
       <div class="row g-3 mb-3">
-        <div class="col-md-7">
+        <div class="col-md-5">
           <div class="card p-3 h-100">
-            <h6 class="mb-2"><i class="bi bi-search text-info me-1"></i>Wykryj telewizory Samsung w sieci LAN</h6>
+            <h6 class="mb-2"><i class="bi bi-search text-info me-1"></i>Wykryj TV Samsung w sieci LAN</h6>
             <div class="input-group input-group-sm mb-2">
-              <input id="scanSubnet" class="form-control" placeholder="Opcjonalnie podsieć np. 192.168.1 (puste = skanuj klientów UniFi/ARP)">
+              <input id="scanSubnet" class="form-control" placeholder="Podsieć np. 192.168.1 (puste = UniFi/ARP)">
               <button class="btn btn-info" onclick="scanLan()"><i class="bi bi-radar me-1"></i>Skanuj LAN</button>
             </div>
-            <small class="text-secondary">Automatycznie odpytuje port <code>8001/api/v2/</code> i rozpoznaje The Frame, QLED oraz adres MAC do Wake-on-LAN.</small>
+            <small class="text-secondary">Lokalnie bez chmury (port <code>8001/8002</code>, WoL, Art Mode).</small>
           </div>
         </div>
-        <div class="col-md-5">
+        <div class="col-md-4">
           <div class="card p-3 h-100">
             <h6 class="mb-2"><i class="bi bi-plus-circle text-success me-1"></i>Dodaj TV Samsung ręcznie</h6>
             <div class="row g-2">
               <div class="col-5"><input id="tvIp" class="form-control form-control-sm" placeholder="IP np. 192.168.1.50"></div>
-              <div class="col-5"><input id="tvName" class="form-control form-control-sm" placeholder="Nazwa (opcjonalnie)"></div>
-              <div class="col-2"><button class="btn btn-sm btn-success w-100" onclick="addTv()">Dodaj</button></div>
+              <div class="col-4"><input id="tvName" class="form-control form-control-sm" placeholder="Nazwa"></div>
+              <div class="col-3"><button class="btn btn-sm btn-success w-100" onclick="addTv()">Dodaj</button></div>
             </div>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="card p-3 h-100 border-primary">
+            <h6 class="mb-2"><i class="bi bi-cloud-download text-primary me-1"></i>SmartThings (opcjonalnie)</h6>
+            <div class="d-flex gap-2 mb-1">
+              <button class="btn btn-sm btn-primary flex-grow-1" onclick="syncSmartThings()"><i class="bi bi-arrow-repeat me-1"></i>Pobierz urządzenia</button>
+              <button class="btn btn-sm btn-outline-light" onclick="testSmartThings()" title="Test tokenu"><i class="bi bi-check2-circle"></i></button>
+            </div>
+            <small class="text-secondary">Pobiera klimatyzatory, EHS i ERV z konta SmartThings → MQTT.</small>
           </div>
         </div>
       </div>
@@ -149,8 +159,10 @@
               <option value="climate">climate (ogrzewanie/klima)</option>
               <option value="dhw_climate">dhw_climate (CWU EHS)</option>
               <option value="fan_speed">fan_speed (ERV/wentylator)</option>
+              <option value="windfree">windfree (klimatyzacja WindFree)</option>
               <option value="current_temp">current_temp (°C)</option>
               <option value="target_temp">target_temp (°C)</option>
+              <option value="humidity">humidity (%)</option>
               <option value="water_out_temp">water_out_temp (zasilanie CO)</option>
               <option value="water_in_temp">water_in_temp (powrót CO)</option>
               <option value="outdoor_temp">outdoor_temp (zewnętrzna)</option>
@@ -215,6 +227,15 @@
           <div class="col-md-4"><label class="form-label small">UniFi User (opcjonalnie)</label><input id="setUnifiUser" class="form-control form-control-sm"></div>
           <div class="col-md-4"><label class="form-label small">UniFi Hasło</label><input id="setUnifiPass" type="password" class="form-control form-control-sm"></div>
           <div class="col-md-4"><label class="form-label small">UniFi Site</label><input id="setUnifiSite" class="form-control form-control-sm"></div>
+          <div class="col-12"><hr class="my-1 border-secondary"></div>
+          <div class="col-md-8">
+            <label class="form-label small">SmartThings Personal Access Token (PAT) <a href="https://account.smartthings.com/tokens" target="_blank" class="text-info ms-1">(wygeneruj token)</a></label>
+            <input id="setStToken" type="password" class="form-control form-control-sm" placeholder="Opcjonalny token Bearer SmartThings dla klimatyzatorów / EHS / ERV bez RS485">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Interwał odpytywania SmartThings (sek)</label>
+            <input id="setStInterval" type="number" min="10" max="300" class="form-control form-control-sm" value="30">
+          </div>
         </div>
         <div class="mt-3">
           <button class="btn btn-primary btn-sm" onclick="saveSettings()"><i class="bi bi-save me-1"></i>Zapisz i połącz ponownie</button>
@@ -255,7 +276,7 @@ async function refreshAll() {
   const mb = document.getElementById('mqttBadge');
   mb.className = st.mqtt_connected ? 'badge bg-success' : 'badge bg-danger';
   mb.innerHTML = `<span class="badge-dot ${st.mqtt_connected ? 'bg-light' : 'bg-warning'}"></span>MQTT: ${st.mqtt_connected ? 'Online' : 'Offline'} (${st.mqtt_host || ''})`;
-  document.getElementById('countsBadge').textContent = `TV: ${st.tv_count} | HVAC: ${st.hvac_count} | Bramki: ${st.gateway_count} | MQTT: ${st.mapping_count}`;
+  document.getElementById('countsBadge').textContent = `TV: ${st.tv_count} | HVAC LAN: ${st.hvac_count} | SmartThings: ${st.smartthings_count || 0} | MQTT: ${st.mapping_count}`;
 
   renderDevices();
   renderGateways();
@@ -275,6 +296,7 @@ function renderDevices() {
   tb.innerHTML = allDevices.map(d => {
     const st = d.state || {};
     const isTv = d.type === 'tv';
+    const isSt = d.type === 'smartthings';
     const online = st.online ? '<span class="badge bg-success">Online</span>' : '<span class="badge bg-secondary">Offline</span>';
     let stateHtml = online;
     if (isTv) {
@@ -283,14 +305,20 @@ function renderDevices() {
       stateHtml += d.token ? ' <span class="badge bg-primary">Sparowany</span>' : ' <span class="badge bg-outline-warning border border-warning text-warning">Brak tokenu</span>';
     } else {
       if ('power' in st) stateHtml += st.power ? ' <span class="badge bg-info text-dark">ON</span>' : ' <span class="badge bg-dark border">OFF</span>';
+      if ('mode' in st) stateHtml += ` <span class="badge bg-dark border border-info">${st.mode}</span>`;
       if ('target_temp' in st) stateHtml += ` <span class="badge bg-primary">Zad: ${st.target_temp}°C</span>`;
       if ('current_temp' in st) stateHtml += ` <span class="badge bg-secondary">Akt: ${st.current_temp}°C</span>`;
       if ('water_out_temp' in st) stateHtml += ` <span class="badge bg-danger">CO: ${st.water_out_temp}°C</span>`;
       if ('dhw_current_temp' in st) stateHtml += ` <span class="badge bg-warning text-dark">CWU: ${st.dhw_current_temp}°C</span>`;
       if ('fan_speed' in st) stateHtml += ` <span class="badge bg-secondary">Bieg: ${st.fan_speed}</span>`;
+      if (st.windfree) stateHtml += ' <span class="badge bg-info text-dark">WindFree</span>';
     }
 
-    const addr = isTv ? `<div class="mono">${d.ip || ''}</div><small class="text-secondary mono">${d.mac || ''}</small>` : `<div class="mono">${d.nasa_address || ('Unit ' + d.modbus_unit_id)}</div><small class="text-secondary">${d.protocol}</small>`;
+    const addr = isTv
+      ? `<div class="mono">${d.ip || ''}</div><small class="text-secondary mono">${d.mac || ''}</small>`
+      : isSt
+        ? `<span class="badge bg-primary">SmartThings</span><br><small class="text-secondary mono">${(d.st_device_id || '').slice(0, 14)}...</small>`
+        : `<div class="mono">${d.nasa_address || ('Unit ' + d.modbus_unit_id)}</div><small class="text-secondary">${d.protocol}</small>`;
     let actions = '';
     if (isTv) {
       actions += `<button class="btn btn-xs btn-sm btn-outline-warning me-1" onclick="pairTv('${d.id}')" title="Paruj TV (zaakceptuj na ekranie)"><i class="bi bi-link-45deg"></i> Paruj</button>`;
@@ -302,6 +330,9 @@ function renderDevices() {
     } else {
       actions += `<button class="btn btn-sm btn-outline-success me-1" onclick="sendCmd('${d.id}','power','1')" title="Włącz"><i class="bi bi-power"></i></button>`;
       actions += `<button class="btn btn-sm btn-outline-secondary me-1" onclick="sendCmd('${d.id}','power','0')" title="Wyłącz"><i class="bi bi-stop-circle"></i></button>`;
+      if (isSt && 'windfree' in st) {
+        actions += `<button class="btn btn-sm btn-outline-info me-1" onclick="sendCmd('${d.id}','windfree','${st.windfree ? '0' : '1'}')" title="Przełącz WindFree"><i class="bi bi-wind"></i></button>`;
+      }
     }
     actions += `<button class="btn btn-sm btn-outline-primary me-1" onclick="autoMap('${d.id}')" title="Utwórz domyślne mapowania MQTT"><i class="bi bi-magic"></i> Auto-MQTT</button>`;
     actions += `<button class="btn btn-sm btn-outline-danger" onclick="delDevice('${d.id}')"><i class="bi bi-trash"></i></button>`;
@@ -492,6 +523,19 @@ async function fixIp(mac, ip, name) {
   loadUnifi();
 }
 
+async function testSmartThings() {
+  const r = await api('api/smartthings/test', { method: 'POST' });
+  if (r.ok) showAlert(`Połączenie ze SmartThings OK! Lokalizacje: <b>${(r.locations || []).join(', ')}</b>`, 'success');
+  else showAlert(r.error || 'Błąd połączenia ze SmartThings', 'danger');
+}
+
+async function syncSmartThings() {
+  showAlert('Pobieram urządzenia i ich stany ze SmartThings...', 'info');
+  const r = await api('api/smartthings/sync', { method: 'POST' });
+  if (r.ok) { showAlert(`Pobrano <b>${r.count}</b> urządzeń ze SmartThings!`, 'success'); refreshAll(); }
+  else showAlert(r.error || 'Błąd synchronizacji SmartThings', 'danger');
+}
+
 async function loadSettings() {
   const s = await api('api/settings');
   document.getElementById('setMqttHost').value = s.mqtt_host || '';
@@ -504,6 +548,8 @@ async function loadSettings() {
   document.getElementById('setUnifiUser').value = s.unifi_user || '';
   document.getElementById('setUnifiPass').value = s.unifi_password || '';
   document.getElementById('setUnifiSite').value = s.unifi_site || 'default';
+  document.getElementById('setStToken').value = s.smartthings_token || '';
+  document.getElementById('setStInterval').value = s.smartthings_poll_interval || 30;
 }
 
 async function saveSettings() {
@@ -520,6 +566,8 @@ async function saveSettings() {
       unifi_user: document.getElementById('setUnifiUser').value.trim(),
       unifi_password: document.getElementById('setUnifiPass').value,
       unifi_site: document.getElementById('setUnifiSite').value.trim() || 'default',
+      smartthings_token: document.getElementById('setStToken').value.trim(),
+      smartthings_poll_interval: parseInt(document.getElementById('setStInterval').value || '30', 10),
     }),
   });
   showAlert('Zapisano ustawienia i zrestartowano połączenie MQTT.', 'success');
