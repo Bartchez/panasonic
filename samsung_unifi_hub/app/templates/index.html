@@ -96,7 +96,18 @@
             <button class="btn btn-outline-info" onclick="setDevFilter('smartthings', this)">SmartThings</button>
             <button class="btn btn-outline-info" onclick="setDevFilter('hvac', this)">HVAC RS485</button>
           </div>
-          <input id="devSearch" class="form-control form-control-sm" style="width:260px" placeholder="Szukaj po nazwie, pokoju, modelu, IP..." oninput="renderDevices()">
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <select id="devCatFilter" class="form-select form-select-sm" style="width:195px" onchange="renderDevices()">
+              <option value="all">Wszystkie kategorie</option>
+            </select>
+            <select id="devSortBy" class="form-select form-select-sm" style="width:185px" onchange="renderDevices()">
+              <option value="category">Sortuj: Typ urządzenia</option>
+              <option value="name">Sortuj: Nazwa (A-Z)</option>
+              <option value="room">Sortuj: Pokój (A-Z)</option>
+              <option value="source">Sortuj: Źródło (LAN/ST)</option>
+            </select>
+            <input id="devSearch" class="form-control form-control-sm" style="width:210px" placeholder="Szukaj nazwy, pokoju, IP..." oninput="renderDevices()">
+          </div>
         </div>
         <div class="table-responsive">
           <table class="table table-dark table-hover align-middle mb-0">
@@ -223,7 +234,18 @@
             <button class="btn btn-outline-info" onclick="setDevFilter('smartthings', this)">SmartThings</button>
             <button class="btn btn-outline-info" onclick="setDevFilter('hvac', this)">HVAC RS485</button>
           </div>
-          <input id="devSearch" class="form-control form-control-sm" style="width:260px" placeholder="Szukaj po nazwie, pokoju, modelu, IP..." oninput="renderDevices()">
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <select id="devCatFilter" class="form-select form-select-sm" style="width:195px" onchange="renderDevices()">
+              <option value="all">Wszystkie kategorie</option>
+            </select>
+            <select id="devSortBy" class="form-select form-select-sm" style="width:185px" onchange="renderDevices()">
+              <option value="category">Sortuj: Typ urządzenia</option>
+              <option value="name">Sortuj: Nazwa (A-Z)</option>
+              <option value="room">Sortuj: Pokój (A-Z)</option>
+              <option value="source">Sortuj: Źródło (LAN/ST)</option>
+            </select>
+            <input id="devSearch" class="form-control form-control-sm" style="width:210px" placeholder="Szukaj nazwy, pokoju, IP..." oninput="renderDevices()">
+          </div>
         </div>
         <div class="table-responsive">
           <table class="table table-dark table-hover table-sm align-middle mb-0">
@@ -334,16 +356,92 @@ async function refreshAll() {
   renderMappings();
 }
 
+const CATEGORY_META = {
+  tv:         { label: 'TV / Projektor',     order: 1, icon: 'bi-tv' },
+  audio:      { label: 'Audio / Denon',      order: 2, icon: 'bi-speaker' },
+  ac:         { label: 'Klimatyzacja',       order: 3, icon: 'bi-snow' },
+  ehs:        { label: 'Ogrzewanie (EHS)',   order: 4, icon: 'bi-thermometer-half' },
+  erv:        { label: 'Wentylacja (ERV)',   order: 5, icon: 'bi-wind' },
+  oven:       { label: 'Piekarnik',          order: 6, icon: 'bi-fire' },
+  fridge:     { label: 'Lodówka',            order: 7, icon: 'bi-box' },
+  laundry:    { label: 'Pralka / Suszarka',  order: 8, icon: 'bi-droplet' },
+  dishwasher: { label: 'Zmywarka',           order: 9, icon: 'bi-water' },
+  other:      { label: 'Inne / Czujniki',    order: 10, icon: 'bi-cpu' },
+};
+
+function getDeviceCategory(d) {
+  const blob = `${d.name || ''} ${d.model || ''} ${d.room || ''}`.toLowerCase();
+  if (blob.includes('light sensor') || blob.includes('sound sensor') || blob.includes('iphone')) return 'other';
+  if (blob.includes('soundbar') || d.type === 'denon' || (d.type === 'google' && !d.has_androidtv)) return 'audio';
+  if (d.type === 'tv' || d.st_kind === 'tv' || (d.type === 'google' && d.has_androidtv) || blob.includes('freestyle') || blob.includes('proj')) return 'tv';
+  if (d.st_kind === 'erv' || d.hvac_kind === 'erv' || blob.includes('sac_erv') || blob.includes('wentylacj')) return 'erv';
+  if (d.st_kind === 'ehs' || blob.includes('sac_ehs') || blob.includes('ogrzewan')) return 'ehs';
+  if (d.st_kind === 'ac' || d.hvac_kind === 'ehs_ac' || blob.includes('klimatyzat') || blob.includes('mim-h04') || blob.includes('mim-h05')) return 'ac';
+  if (blob.includes('piekarnik') || blob.includes('oven') || blob.includes('_ov_')) return 'oven';
+  if (blob.includes('lodówk') || blob.includes('lodowk') || blob.includes('ref_') || blob.includes('fridge')) return 'fridge';
+  if (blob.includes('pralk') || blob.includes('suszark') || blob.includes('wm_') || blob.includes('washer') || blob.includes('dryer')) return 'laundry';
+  if (blob.includes('zmywark') || blob.includes('dw_') || blob.includes('dishwasher')) return 'dishwasher';
+  return 'other';
+}
+
+function updateCategoryDropdown() {
+  const sel = document.getElementById('devCatFilter');
+  if (!sel) return;
+  const prev = sel.value || 'all';
+  const counts = {};
+  allDevices.forEach(d => {
+    const c = getDeviceCategory(d);
+    counts[c] = (counts[c] || 0) + 1;
+  });
+  let opts = `<option value="all">Wszystkie kategorie (${allDevices.length})</option>`;
+  Object.keys(CATEGORY_META).forEach(k => {
+    if (counts[k]) {
+      opts += `<option value="${k}">${CATEGORY_META[k].label} (${counts[k]})</option>`;
+    }
+  });
+  sel.innerHTML = opts;
+  sel.value = (prev !== 'all' && counts[prev]) ? prev : 'all';
+}
+
 function renderDevices() {
+  updateCategoryDropdown();
   const tb = document.getElementById('devicesTable');
   const mapSel = document.getElementById('mapDev');
   mapSel.innerHTML = allDevices.map(d => `<option value="${d.id}">${d.room ? '[' + d.room + '] ' : ''}${d.name} (${d.model || d.type})</option>`).join('');
 
+  const catFilter = document.getElementById('devCatFilter')?.value || 'all';
+  const sortBy = document.getElementById('devSortBy')?.value || 'category';
   const q = (document.getElementById('devSearch')?.value || '').trim().toLowerCase();
+
   const filtered = allDevices.filter(d => {
     if (devTypeFilter !== 'all' && d.type !== devTypeFilter) return false;
+    const cat = getDeviceCategory(d);
+    if (catFilter !== 'all' && cat !== catFilter) return false;
     if (!q) return true;
-    return `${d.name || ''} ${d.room || ''} ${d.model || ''} ${d.ip || ''} ${d.id || ''}`.toLowerCase().includes(q);
+    const catLbl = (CATEGORY_META[cat]?.label || '').toLowerCase();
+    return `${d.name || ''} ${d.room || ''} ${d.model || ''} ${d.ip || ''} ${d.id || ''} ${catLbl}`.toLowerCase().includes(q);
+  });
+
+  filtered.sort((a, b) => {
+    const ca = CATEGORY_META[getDeviceCategory(a)] || CATEGORY_META.other;
+    const cb = CATEGORY_META[getDeviceCategory(b)] || CATEGORY_META.other;
+    if (sortBy === 'category') {
+      if (ca.order !== cb.order) return ca.order - cb.order;
+      return (a.name || '').localeCompare(b.name || '', 'pl');
+    }
+    if (sortBy === 'room') {
+      const ra = a.room || 'zzz';
+      const rb = b.room || 'zzz';
+      const cmp = ra.localeCompare(rb, 'pl');
+      return cmp !== 0 ? cmp : (a.name || '').localeCompare(b.name || '', 'pl');
+    }
+    if (sortBy === 'source') {
+      const sa = a.type || '';
+      const sb = b.type || '';
+      const cmp = sa.localeCompare(sb, 'pl');
+      return cmp !== 0 ? cmp : (a.name || '').localeCompare(b.name || '', 'pl');
+    }
+    return (a.name || '').localeCompare(b.name || '', 'pl');
   });
 
   if (!filtered.length) {
@@ -432,9 +530,10 @@ function renderDevices() {
     actions += `<button class="btn btn-sm btn-outline-danger" onclick="delDevice('${d.id}')"><i class="bi bi-trash"></i></button>`;
 
     const roomBadge = d.room ? ` <span class="badge bg-secondary">${d.room}</span>` : '';
+    const catInfo = CATEGORY_META[getDeviceCategory(d)] || CATEGORY_META.other;
     return `<tr>
       <td><b>${d.name}</b>${roomBadge}<br><small class="text-secondary mono">${d.id}</small></td>
-      <td><span class="badge bg-dark border border-info">${d.model || d.type}</span></td>
+      <td><span class="badge bg-info text-dark mb-1"><i class="bi ${catInfo.icon} me-1"></i>${catInfo.label}</span><br><span class="badge bg-dark border border-secondary text-truncate" style="max-width:210px" title="${d.model || d.type}">${d.model || d.type}</span></td>
       <td>${addr}</td>
       <td>${stateHtml}</td>
       <td class="text-end text-nowrap">${actions}</td>
