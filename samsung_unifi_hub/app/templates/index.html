@@ -87,6 +87,17 @@
       </div>
 
       <div class="card p-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+          <div class="btn-group btn-group-sm" role="group">
+            <button class="btn btn-outline-info active" onclick="setDevFilter('all', this)">Wszystkie</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('tv', this)">TV LAN</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('google', this)">Google / Mi</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('denon', this)">Denon</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('smartthings', this)">SmartThings</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('hvac', this)">HVAC RS485</button>
+          </div>
+          <input id="devSearch" class="form-control form-control-sm" style="width:260px" placeholder="Szukaj po nazwie, pokoju, modelu, IP..." oninput="renderDevices()">
+        </div>
         <div class="table-responsive">
           <table class="table table-dark table-hover align-middle mb-0">
             <thead>
@@ -203,6 +214,17 @@
       </div>
 
       <div class="card p-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+          <div class="btn-group btn-group-sm" role="group">
+            <button class="btn btn-outline-info active" onclick="setDevFilter('all', this)">Wszystkie</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('tv', this)">TV LAN</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('google', this)">Google / Mi</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('denon', this)">Denon</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('smartthings', this)">SmartThings</button>
+            <button class="btn btn-outline-info" onclick="setDevFilter('hvac', this)">HVAC RS485</button>
+          </div>
+          <input id="devSearch" class="form-control form-control-sm" style="width:260px" placeholder="Szukaj po nazwie, pokoju, modelu, IP..." oninput="renderDevices()">
+        </div>
         <div class="table-responsive">
           <table class="table table-dark table-hover table-sm align-middle mb-0">
             <thead><tr><th>Urządzenie</th><th>Właściwość</th><th>Komponent</th><th>Nazwa encji</th><th class="text-end">Akcje</th></tr></thead>
@@ -270,6 +292,16 @@ let allDevices = [];
 let allGateways = [];
 let allMappings = [];
 let unifiClients = [];
+let devTypeFilter = 'all';
+
+function setDevFilter(kind, btn) {
+  devTypeFilter = kind;
+  if (btn && btn.parentElement) {
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+  renderDevices();
+}
 
 function showAlert(msg, type='info') {
   document.getElementById('alertBox').innerHTML =
@@ -305,14 +337,21 @@ async function refreshAll() {
 function renderDevices() {
   const tb = document.getElementById('devicesTable');
   const mapSel = document.getElementById('mapDev');
-  mapSel.innerHTML = allDevices.map(d => `<option value="${d.id}">${d.name} (${d.model || d.type})</option>`).join('');
+  mapSel.innerHTML = allDevices.map(d => `<option value="${d.id}">${d.room ? '[' + d.room + '] ' : ''}${d.name} (${d.model || d.type})</option>`).join('');
 
-  if (!allDevices.length) {
-    tb.innerHTML = `<tr><td colspan="5" class="text-center text-secondary py-4">Brak urządzeń. Kliknij <b>Skanuj LAN</b>, aby wykryć telewizory Samsung, lub dodaj bramkę RS485 w zakładce <b>Bramki RS485 / Modbus</b>.</td></tr>`;
+  const q = (document.getElementById('devSearch')?.value || '').trim().toLowerCase();
+  const filtered = allDevices.filter(d => {
+    if (devTypeFilter !== 'all' && d.type !== devTypeFilter) return false;
+    if (!q) return true;
+    return `${d.name || ''} ${d.room || ''} ${d.model || ''} ${d.ip || ''} ${d.id || ''}`.toLowerCase().includes(q);
+  });
+
+  if (!filtered.length) {
+    tb.innerHTML = `<tr><td colspan="5" class="text-center text-secondary py-4">Brak pasujących urządzeń. Kliknij <b>Skanuj LAN</b> lub <b>Pobierz urządzenia</b> (SmartThings).</td></tr>`;
     return;
   }
 
-  tb.innerHTML = allDevices.map(d => {
+  tb.innerHTML = filtered.map(d => {
     const st = d.state || {};
     const isTv = d.type === 'tv';
     const isSt = d.type === 'smartthings';
@@ -392,8 +431,9 @@ function renderDevices() {
     actions += `<button class="btn btn-sm btn-outline-primary me-1" onclick="autoMap('${d.id}')" title="Utwórz domyślne mapowania MQTT"><i class="bi bi-magic"></i> Auto-MQTT</button>`;
     actions += `<button class="btn btn-sm btn-outline-danger" onclick="delDevice('${d.id}')"><i class="bi bi-trash"></i></button>`;
 
+    const roomBadge = d.room ? ` <span class="badge bg-secondary">${d.room}</span>` : '';
     return `<tr>
-      <td><b>${d.name}</b><br><small class="text-secondary mono">${d.id}</small></td>
+      <td><b>${d.name}</b>${roomBadge}<br><small class="text-secondary mono">${d.id}</small></td>
       <td><span class="badge bg-dark border border-info">${d.model || d.type}</span></td>
       <td>${addr}</td>
       <td>${stateHtml}</td>

@@ -51,16 +51,42 @@ class SmartThingsClient:
     def list_devices(self) -> List[Dict[str, Any]]:
         if not self.token:
             return []
-        items: List[Dict[str, Any]] = []
-        url: Optional[str] = f"{ST_API_BASE}/devices"
+        items_by_id: Dict[str, Dict[str, Any]] = {}
+        url: Optional[str] = f"{ST_API_BASE}/devices?includeRestricted=true&max=200"
         while url:
             r = self.session.get(url, timeout=self.timeout)
             if r.status_code != 200:
                 raise RuntimeError(f"SmartThings /devices HTTP {r.status_code}: {r.text[:200]}")
             data = r.json()
-            items.extend(data.get("items", []))
+            for item in data.get("items", []):
+                did = item.get("deviceId")
+                if did:
+                    items_by_id[did] = item
             url = _safe_get(data, "_links", "next", "href")
-        return items
+        return list(items_by_id.values())
+
+    def list_rooms_map(self) -> Dict[str, str]:
+        """Zwraca mapę roomId -> nazwa pokoju dla wszystkich lokalizacji."""
+        rooms: Dict[str, str] = {}
+        if not self.token:
+            return rooms
+        try:
+            r_loc = self.session.get(f"{ST_API_BASE}/locations", timeout=self.timeout)
+            if r_loc.status_code != 200:
+                return rooms
+            for loc in r_loc.json().get("items", []):
+                loc_id = loc.get("locationId")
+                if not loc_id:
+                    continue
+                r_rm = self.session.get(f"{ST_API_BASE}/locations/{loc_id}/rooms", timeout=self.timeout)
+                if r_rm.status_code == 200:
+                    for rm in r_rm.json().get("items", []):
+                        rid = rm.get("roomId")
+                        if rid:
+                            rooms[rid] = rm.get("name", "")
+        except Exception as e:
+            logger.debug(f"Blad pobierania pokoi SmartThings: {e}")
+        return rooms
 
     def get_device_status(self, st_device_id: str) -> Optional[Dict[str, Any]]:
         if not self.token:
@@ -183,13 +209,15 @@ def parse_smartthings_status(raw_status: Dict[str, Any]) -> Dict[str, Any]:
     return state
 
 
-def classify_smartthings_device(raw_dev: Dict[str, Any]) -> Dict[str, Any]:
-    """Rozpoznaje typ urządzenia ze SmartThings (EHS, ERV, klimatyzacja, TV, inne)."""
+def classify_smartthings_device(raw_dev: Dict[str, Any], rooms_map: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Rozpoznaje typ urządzenia ze SmartThings (EHS, ERV, klimatyzacja, TV, AGD, inne)."""
     st_id = raw_dev.get("deviceId", "")
     name = raw_dev.get("label") or raw_dev.get("name") or f"SmartThings {st_id[:8]}"
     ocf = raw_dev.get("ocf") or {}
     model = ocf.get("modelNumber") or raw_dev.get("deviceTypeName") or "SmartThings"
     ocf_type = str(ocf.get("ocfDeviceType") or "").lower()
+    room_id = raw_dev.get("roomId") or ""
+    room_name = (rooms_map or {}).get(room_id, "")
 
     caps = set()
     comp_names = []
@@ -199,21 +227,25 @@ def classify_smartthings_device(raw_dev: Dict[str, Any]) -> Dict[str, Any]:
             caps.add(c.get("id", ""))
 
     model_up = str(model).upper()
+    comp_lows = {c.lower() for c in comp_names}
     if "SAC_ERV" in model_up or "ERV" in model_up:
         st_kind = "erv"
-    elif "SAC_EHS" in model_up or "EHS" in model_up:
+    elif "SAC_EHS" in model_up or "EHS" in model_up or "hotwater" in comp_lows or "dhw" in comp_lows:
         st_kind = "ehs"
-    elif "airConditionerMode" in caps or "oic.d.airconditioner" in ocf_type or "SAC_" in model_up:
+    elif "airConditionerMode" in caps or "oic.d.airconditioner" in ocf_type or "SAC_" in model_up or "MIM-H04" in model_up or "MIM-H05" in model_up:
         st_kind = "ac"
     elif "oic.d.tv" in ocf_type or "samsungvd.mediaInputSource" in caps:
         st_kind = "tv"
     else:
         st_kind = "other"
 
+    # WAŻNE: pełne 32 znaki UUID (bez ucinania do 16!), bo urządzenia podrzędne MIM-H04EN dzielą wspólny prefiks UUID!
+    full_hex = st_id.replace("-", "").strip()
     return {
-        "id": f"st_{st_id.replace('-', '')[:16]}",
+        "id": f"st_{full_hex}",
         "st_device_id": st_id,
         "name": name,
+        "room": room_name,
         "type": "smartthings",
         "st_kind": st_kind,
         "model": model,

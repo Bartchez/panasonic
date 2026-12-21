@@ -659,20 +659,44 @@ def api_smartthings_sync():
         return JSONResponse({"ok": False, "error": "Wpisz token SmartThings (PAT) w zakładce Ustawienia"}, status_code=400)
     try:
         raw_list = client.list_devices()
+        rooms_map = client.list_rooms_map()
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    # Usuń stare skrócone wpisy st_<16hex> (z wersji <=1.2.1), żeby nie było duplikatów po przejściu na pełne 32-znakowe ID
+    old_names_by_st_id: Dict[str, str] = {}
+    for k in list(devices.keys()):
+        d = devices[k]
+        if d.get("type") == "smartthings" and len(k) <= 19:
+            if d.get("st_device_id"):
+                old_names_by_st_id[d["st_device_id"]] = d.get("name", "")
+            devices.pop(k, None)
+
+    metas = [classify_smartthings_device(raw, rooms_map=rooms_map) for raw in raw_list]
+
+    def _fetch_status(m: Dict[str, Any]):
+        try:
+            st_status = client.get_device_status(m["st_device_id"])
+            return m["id"], (parse_smartthings_status(st_status) if st_status else None)
+        except Exception:
+            return m["id"], None
+
+    statuses: Dict[str, Any] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        for dev_id, parsed in ex.map(_fetch_status, metas):
+            if parsed:
+                statuses[dev_id] = parsed
+
     synced = []
-    for raw in raw_list:
-        meta = classify_smartthings_device(raw)
+    for meta in metas:
         dev_id = meta["id"]
         existing = devices.get(dev_id, {})
-        st_status = client.get_device_status(meta["st_device_id"])
-        parsed_state = parse_smartthings_status(st_status) if st_status else existing.get("state", {})
+        parsed_state = statuses.get(dev_id) or existing.get("state", {})
+        preserved_name = existing.get("name") or old_names_by_st_id.get(meta["st_device_id"]) or meta["name"]
 
         devices[dev_id] = {
             **meta,
-            "name": existing.get("name") or meta["name"],
+            "name": preserved_name,
             "state": parsed_state,
             "last_seen": time.time(),
         }

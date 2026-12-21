@@ -1,7 +1,7 @@
 #!/usr/bin/with-contenv bashio
 set -e
 
-bashio::log.info "Uruchamianie Player Local Hub v1.2.1..."
+bashio::log.info "Uruchamianie Player Local Hub v1.2.2..."
 
 mkdir -p /data/samsung_bridge
 export DATA_DIR="/data/samsung_bridge"
