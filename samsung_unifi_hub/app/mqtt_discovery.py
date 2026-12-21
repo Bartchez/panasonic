@@ -88,22 +88,35 @@ class MQTTDiscoveryBuilder:
             return sw_disc_topic, sw_cfg
 
         if component == "climate":
-            clim_uid = f"{device_hex_id}_{safe_prop}"
-            clim_disc_topic = f"homeassistant/climate/{clim_uid}/config"
-            min_t = float(extra.get("min_temp") or 16.0)
-            max_t = float(extra.get("max_temp") or 60.0)
-            step_t = float(extra.get("temp_step") or 0.5)
+            # F&Home (thermo_w_lcd) wymaga dokładnie 12-znakowego HEX ID jako object_id w topicu, device.ids oraz uniq_id (<HEX>_climate)
+            if safe_prop == "climate":
+                clim_hex_id = device_hex_id
+            else:
+                clim_hex_id = hashlib.md5(f"{device_id}_{safe_prop}".encode("utf-8")).hexdigest()[:12].upper()
+            clim_disc_topic = f"homeassistant/climate/{clim_hex_id}/config"
+            try:
+                min_t = float(extra.get("min_temp")) if str(extra.get("min_temp", "")).strip() != "" else 5.0
+            except (ValueError, TypeError):
+                min_t = 5.0
+            try:
+                max_t = float(extra.get("max_temp")) if str(extra.get("max_temp", "")).strip() != "" else 35.0
+            except (ValueError, TypeError):
+                max_t = 35.0
+            try:
+                step_t = float(extra.get("temp_step")) if str(extra.get("temp_step", "")).strip() != "" else 0.5
+            except (ValueError, TypeError):
+                step_t = 0.5
             clim_cfg = {
                 "device": {
-                    "name": dev_name,
+                    "name": dev_name if safe_prop == "climate" else (entity_display_name or dev_name),
                     "mdl": "thermo_w_lcd",
-                    "ids": device_hex_id,
+                    "ids": clim_hex_id,
                     "mf": "F&F Filipowski Sp. k.",
                     "hw": "1.0",
                     "sw": "v1.19.0_dev",
                 },
                 "name": entity_display_name or "THERMO",
-                "uniq_id": f"{clim_uid}_climate",
+                "uniq_id": f"{clim_hex_id}_climate",
                 "avty_t": lwt_topic,
                 "curr_temp_t": state_topic,
                 "curr_temp_tpl": "{{value_json.in_temp}}",

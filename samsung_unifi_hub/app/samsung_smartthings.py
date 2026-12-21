@@ -365,7 +365,15 @@ class SmartThingsManager:
                     sp_map = {"off": 0, "low": 1, "mid": 2, "medium": 2, "high": 3, "turbo": 4, "auto": 2}
                     cmds.append({"component": "main", "capability": "fanSpeed", "command": "setFanSpeed", "arguments": [sp_map.get(val_str, 1)]})
 
-        elif prop == "target_temp" or (prop == "climate" and sub_cmd == "temp"):
+        elif prop == "dhw_climate":
+            dhw_comp = state.get("dhw_component") or "hotWater"
+            if sub_cmd == "temp":
+                cmds.append({"component": dhw_comp, "capability": "thermostatHeatingSetpoint", "command": "setHeatingSetpoint", "arguments": [round(float(value), 1)]})
+            elif sub_cmd in ("mode", "power"):
+                want_on = val_str not in ("off", "0", "false")
+                cmds.append({"component": dhw_comp, "capability": "switch", "command": "on" if want_on else "off", "arguments": []})
+
+        elif prop == "target_temp" or sub_cmd == "temp":
             temp_val = round(float(value), 1)
             # Klimatyzatory używają thermostatCoolingSetpoint, pompy EHS często heatingSetpoint
             if "thermostatHeatingSetpoint" in caps and (dev.get("st_kind") == "ehs" or state.get("mode") == "heat"):
@@ -375,7 +383,7 @@ class SmartThingsManager:
             elif "thermostatHeatingSetpoint" in caps:
                 cmds.append({"component": "main", "capability": "thermostatHeatingSetpoint", "command": "setHeatingSetpoint", "arguments": [temp_val]})
 
-        elif prop == "mode" or (prop == "climate" and sub_cmd in ("mode", None)):
+        elif prop == "mode" or sub_cmd == "mode" or (prop == "climate" and sub_cmd is None):
             if val_str == "off":
                 cmds.append({"component": "main", "capability": "switch", "command": "off", "arguments": []})
             else:
@@ -386,17 +394,9 @@ class SmartThingsManager:
                 elif "thermostatMode" in caps:
                     cmds.append({"component": "main", "capability": "thermostatMode", "command": "setThermostatMode", "arguments": [st_mode]})
 
-        elif prop == "climate" and sub_cmd == "power":
+        elif sub_cmd == "power":
             want_on = val_str in ("1", "on", "true", "yes")
             cmds.append({"component": "main", "capability": "switch", "command": "on" if want_on else "off", "arguments": []})
-
-        elif prop == "dhw_climate":
-            dhw_comp = state.get("dhw_component") or "hotWater"
-            if sub_cmd == "temp":
-                cmds.append({"component": dhw_comp, "capability": "thermostatHeatingSetpoint", "command": "setHeatingSetpoint", "arguments": [round(float(value), 1)]})
-            elif sub_cmd in ("mode", "power"):
-                want_on = val_str not in ("off", "0", "false")
-                cmds.append({"component": dhw_comp, "capability": "switch", "command": "on" if want_on else "off", "arguments": []})
 
         if not cmds:
             return {"ok": False, "error": f"Nieobsługiwana komenda SmartThings: {prop}/{sub_cmd}={value}"}

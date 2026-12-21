@@ -883,11 +883,30 @@ def api_test_mapping(map_id: str):
     dev = devices.get(dev_id)
     if not dev:
         return JSONResponse({"ok": False, "error": "Brak urządzenia"}, status_code=404)
+    # Republikuj discovery + online status tak jak w Tuya UniFi Hub
+    extra = dict(m.get("extra") or {})
+    extra["model"] = dev.get("model", "Samsung Local")
+    disc_topic, cfg = MQTTDiscoveryBuilder.build_config(
+        prefix=settings.get("mqtt_prefix", "samsung_hub"),
+        component=m.get("component", "sensor"),
+        device_id=dev["id"],
+        device_name=dev.get("name", dev["id"]),
+        prop_key=m.get("prop_key", ""),
+        prop_name=m.get("prop_name", ""),
+        extra_options=extra,
+    )
+    mqtt_service.publish_status_online()
+    mqtt_service.publish_discovery(disc_topic, cfg)
     if dev.get("type") == "tv":
         tv_manager.poll_single(dev_id, dev)
-    else:
-        publish_device_mappings(dev_id)
-    return {"ok": True, "state": dev.get("state", {})}
+    elif dev.get("type") == "smartthings":
+        st_manager.poll_single(dev_id, dev)
+    elif dev.get("type") == "denon":
+        denon_manager.poll_single(dev_id, dev)
+    elif dev.get("type") == "google":
+        google_manager.poll_single(dev_id, dev)
+    publish_device_mappings(dev_id)
+    return {"ok": True, "discovery_topic": disc_topic, "state": dev.get("state", {})}
 
 
 @app.post("/api/mappings/republish_all")
