@@ -1,6 +1,6 @@
 name: "Player Local Hub"
 description: "Lokalny mostek LAN do MQTT (HA & F&Home Discovery): Samsung TV, HVAC EHS/ERV/AC (RS485 NASA/Modbus + SmartThings), Google Cast / Android TV (Mi Projector, Chromecast) oraz Denon AVR."
-version: "1.2.4"
+version: "1.2.5"
 slug: "samsung_unifi_hub"
 init: false
 arch:

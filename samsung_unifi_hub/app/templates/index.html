@@ -308,6 +308,19 @@
   </div>
 </div>
 
+<!-- MODAL: INFORMACJE I KOMENDY MQTT -->
+<div class="modal fade" id="mqttHelpModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content bg-dark text-light border-secondary">
+      <div class="modal-header border-secondary py-2">
+        <h6 class="modal-title" id="mqttHelpTitle"><i class="bi bi-info-circle text-info me-2"></i>Komendy MQTT</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small" id="mqttHelpBody"></div>
+    </div>
+  </div>
+</div>
+
 <script src="static/bootstrap.bundle.min.js"></script>
 <script>
 let allDevices = [];
@@ -315,6 +328,7 @@ let allGateways = [];
 let allMappings = [];
 let unifiClients = [];
 let devTypeFilter = 'all';
+let currentMqttPrefix = 'samsung_hub';
 
 function setDevFilter(kind, btn) {
   devTypeFilter = kind;
@@ -347,6 +361,7 @@ async function refreshAll() {
   allMappings = maps.mappings || [];
 
   const mb = document.getElementById('mqttBadge');
+  currentMqttPrefix = st.mqtt_prefix || 'samsung_hub';
   mb.className = st.mqtt_connected ? 'badge bg-success' : 'badge bg-danger';
   mb.innerHTML = `<span class="badge-dot ${st.mqtt_connected ? 'bg-light' : 'bg-warning'}"></span>MQTT: ${st.mqtt_connected ? 'Online' : 'Offline'} (${st.mqtt_host || ''})`;
   document.getElementById('countsBadge').textContent = `TV: ${st.tv_count} | Google: ${st.google_count || 0} | Denon: ${st.denon_count || 0} | HVAC: ${st.hvac_count} | ST: ${st.smartthings_count || 0} | MQTT: ${st.mapping_count}`;
@@ -575,7 +590,8 @@ function renderMappings() {
     <td class="mono">${m.prop_key}</td>
     <td><span class="badge bg-info text-dark">${m.component}</span></td>
     <td>${m.prop_name}</td>
-    <td class="text-end">
+    <td class="text-end text-nowrap">
+      <button class="btn btn-sm btn-outline-light me-1" onclick="showMqttHelp('${m.id}')" title="Pokaż tematy i komendy MQTT"><i class="bi bi-info-circle"></i></button>
       <button class="btn btn-sm btn-outline-info me-1" onclick="testMapping('${m.id}')"><i class="bi bi-play-fill"></i> Test</button>
       <button class="btn btn-sm btn-outline-danger" onclick="delMapping('${m.id}')"><i class="bi bi-trash"></i></button>
     </td>
@@ -687,6 +703,105 @@ async function delMapping(id) {
 async function testMapping(id) {
   const r = await api(`api/mappings/${id}/test`, { method: 'POST' });
   showAlert(`Test mapowania OK: <span class="mono">${JSON.stringify(r.state || {})}</span>`, 'success');
+}
+
+function copyText(txt) {
+  if (navigator.clipboard) navigator.clipboard.writeText(txt);
+  showAlert(`Skopiowano do schowka: <span class="mono">${txt}</span>`, 'info');
+}
+
+function showMqttHelp(mapId) {
+  const m = allMappings.find(x => x.id === mapId);
+  if (!m) return;
+  const pfx = currentMqttPrefix || 'samsung_hub';
+  const devId = m.device_id;
+  const prop = m.prop_key;
+  const comp = m.component;
+  const devType = m.device_type || '';
+  const stateTopic = `${pfx}/${devId}/mapped/${prop}`;
+  const cmdBase = `${pfx}/${devId}/set/${prop}`;
+  const rawStateTopic = `${pfx}/${devId}/state`;
+
+  const cmds = [];
+  let stateDesc = 'Surowa wartość właściwości';
+
+  if (comp === 'climate') {
+    stateDesc = 'JSON F&Home: <code>{"in_temp": 22.5, "target_temp": 21.0, "work_mode": "cool"}</code> oraz <code>' + stateTopic + '/action</code> → <code>{"action": "cooling"|"heating"|"off"}</code>';
+    cmds.push({ topic: `${cmdBase}/temp`, payload: '22.5', desc: 'Ustawia temperaturę zadaną (°C)' });
+    cmds.push({ topic: `${cmdBase}/mode`, payload: 'off | heat | cool | auto | dry | fan', desc: 'Zmienia tryb pracy (wysłanie "off" wyłącza urządzenie, inne włączają i ustawiają tryb)' });
+    cmds.push({ topic: `${cmdBase}/power`, payload: 'ON | OFF (lub 1 | 0)', desc: 'Włącza lub wyłącza urządzenie' });
+  } else if (comp === 'switch') {
+    stateDesc = 'JSON F&Home (r1s1_wp): <code>{"RCH1": "1"}</code> (włączone) lub <code>{"RCH1": "0"}</code> (wyłączone)';
+    const propHelp = {
+      power: 'Włącza / wyłącza urządzenie (dla TV Samsung wysyła też Wake-on-LAN)',
+      windfree: 'Włącza / wyłącza tryb bezwietrzny WindFree na klimatyzatorze',
+      art_mode: 'Włącza / wyłącza tryb obrazu Art Mode (Samsung The Frame)',
+      mute: 'Włącza / wyłącza wyciszenie dźwięku (Mute)',
+      zone2_power: 'Włącza / wyłącza Strefę 2 w amplitunerze Denon',
+    }[prop] || `Włącza / wyłącza właściwość "${prop}"`;
+    cmds.push({ topic: cmdBase, payload: '1 | ON | true', desc: `WŁĄCZ — ${propHelp}` });
+    cmds.push({ topic: cmdBase, payload: '0 | OFF | false', desc: `WYŁĄCZ — ${propHelp}` });
+  } else if (comp === 'fan') {
+    stateDesc = '<code>ON</code> / <code>OFF</code> oraz <code>' + stateTopic + '/preset</code> → <code>auto|low|mid|high|turbo</code>';
+    cmds.push({ topic: cmdBase, payload: 'ON | OFF', desc: 'Włącza lub wyłącza urządzenie / nawiew' });
+    cmds.push({ topic: `${cmdBase}/preset`, payload: 'auto | low | mid | high | turbo', desc: 'Ustawia bieg wentylatora (klimatyzacja / rekuperator ERV)' });
+  } else if (comp === 'number') {
+    stateDesc = 'Liczba (aktualna wartość głośności)';
+    const range = devType === 'denon' ? '0 .. 98 (np. 45)' : '0 .. 100 (%)';
+    cmds.push({ topic: cmdBase, payload: range, desc: 'Ustawia poziom głośności' });
+  } else if (comp === 'select') {
+    stateDesc = 'Nazwa wybranego źródła (np. <code>SAT/CBL</code>)';
+    cmds.push({ topic: cmdBase, payload: 'SAT/CBL | BD | DVD | GAME | MPLAY | TV | CD | NET | BT', desc: 'Przełącza wejście źródła w amplitunerze Denon' });
+  } else if (comp === 'light') {
+    stateDesc = '<code>ON</code> / <code>OFF</code>';
+    cmds.push({ topic: cmdBase, payload: 'ON | OFF', desc: 'Włącza lub wyłącza' });
+  } else {
+    stateDesc = 'Tylko odczyt (sensor / binary_sensor) — wartość publikowana automatycznie przy zmianie';
+  }
+
+  const extras = [];
+  if (devType === 'tv') {
+    extras.push({ topic: `${pfx}/${devId}/set/key`, payload: 'KEY_VOLUP | KEY_VOLDOWN | KEY_MUTE | KEY_HOME | KEY_HDMI', desc: 'Wysyła dowolny klawisz pilota Samsung TV' });
+  } else if (devType === 'denon') {
+    extras.push({ topic: `${pfx}/${devId}/set/raw`, payload: 'MVUP | MVDOWN | MSSTEREO | MSMOVIE | Z250', desc: 'Wysyła dowolną surową komendę protokołu Denon' });
+  } else if (devType === 'google') {
+    extras.push({ topic: `${pfx}/${devId}/set/key`, payload: 'TV_INPUT | HOME | BACK | DPAD_CENTER | MEDIA_PLAY_PAUSE', desc: 'Klawisz pilota Android TV (dla sparowanych PIN-em)' });
+    extras.push({ topic: `${pfx}/${devId}/set/play_url`, payload: 'http://.../stream.mp3', desc: 'Odtwarza strumień audio/radio na Chromecast / głośniku' });
+  }
+
+  const renderRows = list => list.map(c => `
+    <tr>
+      <td class="mono text-info text-break">
+        ${c.topic}
+        <button class="btn btn-sm py-0 px-1 btn-outline-secondary ms-1" onclick="copyText('${c.topic}')" title="Kopiuj topic"><i class="bi bi-clipboard"></i></button>
+      </td>
+      <td class="mono text-warning">${c.payload}</td>
+      <td>${c.desc}</td>
+    </tr>`).join('');
+
+  document.getElementById('mqttHelpTitle').innerHTML = `<i class="bi bi-info-circle text-info me-2"></i>${m.device_name} — <span class="badge bg-info text-dark">${comp}</span> <span class="mono">${prop}</span>`;
+  document.getElementById('mqttHelpBody').innerHTML = `
+    <div class="mb-3">
+      <div><b>Topic stanu (publikowany przez hub):</b> <code class="text-success">${stateTopic}</code>
+        <button class="btn btn-sm py-0 px-1 btn-outline-secondary ms-1" onclick="copyText('${stateTopic}')"><i class="bi bi-clipboard"></i></button>
+      </div>
+      <div class="text-secondary mt-1">${stateDesc}</div>
+      <div class="mt-2"><b>Pełny stan JSON urządzenia:</b> <code class="text-secondary">${rawStateTopic}</code> | <b>Status online (LWT):</b> <code class="text-secondary">${pfx}/status</code></div>
+    </div>
+    <h6>Komendy sterujące (co możesz wysłać do MQTT):</h6>
+    ${cmds.length ? `
+      <table class="table table-dark table-sm table-bordered align-middle">
+        <thead><tr><th>Topic MQTT</th><th>Payload (wartość)</th><th>Co robi</th></tr></thead>
+        <tbody>${renderRows(cmds)}</tbody>
+      </table>` : `<div class="alert alert-secondary py-2">To mapowanie jest tylko do odczytu (sensor) i nie przyjmuje komend sterujących.</div>`}
+    ${extras.length ? `
+      <h6 class="mt-3">Dodatkowe komendy dla tego typu urządzenia:</h6>
+      <table class="table table-dark table-sm table-bordered align-middle mb-0">
+        <thead><tr><th>Topic MQTT</th><th>Payload</th><th>Co robi</th></tr></thead>
+        <tbody>${renderRows(extras)}</tbody>
+      </table>` : ''}
+  `;
+  new bootstrap.Modal(document.getElementById('mqttHelpModal')).show();
 }
 
 async function republishAll() {
